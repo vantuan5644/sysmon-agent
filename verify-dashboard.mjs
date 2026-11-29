@@ -8,13 +8,14 @@ class ClassList {
     this.values = new Set();
   }
 
-  add(name) {
-    this.values.add(name);
+  // Like the DOM's, add and remove take any number of class names.
+  add(...names) {
+    for (const name of names) this.values.add(name);
     this.sync();
   }
 
-  remove(name) {
-    this.values.delete(name);
+  remove(...names) {
+    for (const name of names) this.values.delete(name);
     this.sync();
   }
 
@@ -543,7 +544,7 @@ function partialGPUFallbackMetrics() {
 function sampleStatus() {
   return {
     status: "ok",
-    dashboard_build: "sysmon-static-v179",
+    dashboard_build: "sysmon-static-v181",
     started_at: new Date(Date.now() - 3720 * 1000).toISOString(),
     uptime_seconds: 3720,
     os: "linux",
@@ -561,7 +562,7 @@ function sampleObservedStatus(clientCheck = {}) {
   const check = {
     seen: true,
     last_seen: new Date(fakeNow - 12_000).toISOString(),
-    dashboard_build: "sysmon-static-v179",
+    dashboard_build: "sysmon-static-v181",
     user_agent: "Mozilla/5.0 iPhone Mobile Safari",
     viewport_width: 390,
     viewport_height: 844,
@@ -963,32 +964,61 @@ assert(!document.getElementById("cpuGauge").classList.contains("hide-inner"), "a
 assert(document.getElementById("cpuGauge").style.values.get("--inner-p") === String(3600 / 5200 * 100), "CPU clock inner ring fill did not scale clock against max clock");
 assert(document.getElementById("cpuGauge").style.values.get("--inner-c") === "var(--accent)", "CPU clock inner ring did not use the steady accent color");
 assert(document.getElementById("cpuDetail").textContent === "52°C · 54 / 89 W", "CPU card detail did not render temp + core/package power pair");
-assert(document.getElementById("cpuCores").children[0].textContent === "Busy Threads 2/8", "CPU core grid did not render busy count");
-assert(document.getElementById("cpuCores").children[1].children.length === 8, "CPU core grid did not render one bar per core");
+assert(document.getElementById("cpuNote").textContent === "Busy Threads 2/8", "CPU note row did not render the busy count");
+assert(document.getElementById("cpuNote").classList.contains("busy"), "busy threads did not colour the CPU note row");
+assert(document.getElementById("cpuCores").children.length === 1 && document.getElementById("cpuCores").children[0].children.length === 8, "CPU core grid did not render one bar per core");
 assert(document.getElementById("memValue").textContent === "50%", "memory gauge did not render");
 assert(document.getElementById("memSub").textContent === "8.0/16G", "memory gauge sub did not render used/total");
 assert(!document.getElementById("memGauge").classList.contains("hide-inner"), "available RAM speed did not show the inner ring");
 assert(document.getElementById("memGauge").style.values.get("--inner-p") === String((5600 - 4800) / (6000 - 4800) * 100), "RAM speed inner ring did not scale JEDEC -> rated");
 assert(document.getElementById("memGauge").style.values.get("--inner-c") === "var(--warn)", "RAM running below its rated profile did not warn");
-assert(document.getElementById("memDetail").textContent === "2.0 GB swap · stall 0.4%", "memory card detail did not render swap and memory pressure");
-assert(document.getElementById("memDetail").title === "Pressure stall, 10 s average. CPU: some 1.3%. Memory: some 0.4%, full 0.0%. IO: some 12%, full 3.5%.", `memory pressure title = ${document.getElementById("memDetail").title}`);
+assert(document.getElementById("memDetail").textContent === "2.0 GB swap", "memory card detail did not render swap");
+// Memory pressure reads "Pressure <level>" on every OS; only the tooltip and
+// the alert name the reading behind it (Linux stall, Windows commit).
+assert(document.getElementById("memNote").textContent === "Pressure low", "memory card note did not render the pressure level");
+assert(!document.getElementById("memNote").classList.contains("warn") && !document.getElementById("memNote").classList.contains("crit"), "low memory pressure was coloured");
+assert(document.getElementById("memNote").title === "Stall some 0.4%, full 0.0% (10 s average). High from stall some 10%, critical from stall full 10%. CPU stall some 1.3%. IO stall some 12%, full 3.5%.", `memory pressure title = ${document.getElementById("memNote").title}`);
 {
-  // A Windows host: no PSI, so the card shows commit charge, and commit near
-  // its limit raises an alert.
-  const windowsHost = sampleMetrics();
-  windowsHost.pressure = { available: false, error: "Windows keeps no pressure stall accounting; see memory_commit" };
-  windowsHost.memory_commit = { available: true, used_bytes: 60129542144, total_bytes: 64424509440, percent: 93.33 };
-  context.render(windowsHost);
-  assert(document.getElementById("memDetail").textContent === "2.0 GB swap · commit 93%", "memory card detail did not fall back to commit charge");
-  assert(document.getElementById("memDetail").title === "Committed 56 GB of the 60 GB commit limit (RAM plus page files)", `commit title = ${document.getElementById("memDetail").title}`);
+  const memNote = () => document.getElementById("memNote");
+  const firstAlert = () => document.getElementById("alertsList").children[0]?.textContent;
+  // A Windows host: no PSI, so the level comes from commit charge.
+  const windowsHost = (percent) => {
+    const metrics = sampleMetrics();
+    metrics.pressure = { available: false, error: "Windows keeps no pressure stall accounting; see memory_commit" };
+    metrics.memory_commit = { available: true, used_bytes: Math.round(64424509440 * percent / 100), total_bytes: 64424509440, percent };
+    return metrics;
+  };
+  context.render(windowsHost(63));
+  assert(memNote().textContent === "Pressure low", "a Windows host at 63% commit did not read Pressure low");
+  assert(memNote().title === "Commit 63%: 38 GB of the 60 GB commit limit (RAM plus page files). High from commit 80%, critical from commit 90%.", `commit title = ${memNote().title}`);
+  assert(document.getElementById("alertsChip").hidden === true, "low commit raised an alert");
+  context.render(windowsHost(85));
+  assert(memNote().textContent === "Pressure high" && memNote().classList.contains("warn") && !memNote().classList.contains("crit"), "85% commit did not read Pressure high in the warning colour");
+  assert(document.getElementById("alertsChip").hidden === true, "high (not critical) commit raised an alert");
+  context.render(windowsHost(93.33));
+  assert(memNote().textContent === "Pressure critical" && memNote().classList.contains("crit") && !memNote().classList.contains("warn"), "93% commit did not read Pressure critical in the critical colour");
   assert(document.getElementById("alertsChip").hidden === false, "commit near its limit did not raise an alert");
-  assert(document.getElementById("alertsList").children[0].textContent === "RAM commit 93% over 90%", `commit alert = ${document.getElementById("alertsList").children[0]?.textContent}`);
+  assert(firstAlert() === "Memory pressure critical (commit 93%)", `commit alert = ${firstAlert()}`);
+  // A Linux host: a "some" stall makes it high, a "full" stall critical.
+  const someStall = sampleMetrics();
+  someStall.pressure.memory_some = { available: true, value: 12.5, unit: "%" };
+  context.render(someStall);
+  assert(memNote().textContent === "Pressure high" && memNote().classList.contains("warn"), "a 12.5% some stall did not read Pressure high");
+  assert(document.getElementById("alertsChip").hidden === true, "a some stall raised an alert");
   const stalled = sampleMetrics();
+  stalled.pressure.memory_some = { available: true, value: 20, unit: "%" };
   stalled.pressure.memory_full = { available: true, value: 14.2, unit: "%" };
   context.render(stalled);
-  assert(document.getElementById("alertsList").children[0].textContent === "Memory stall 14% over 10%", "a full memory stall did not raise an alert");
+  assert(memNote().textContent === "Pressure critical" && memNote().classList.contains("crit"), "a 14% full stall did not read Pressure critical");
+  assert(firstAlert() === "Memory pressure critical (stall full 14%)", `stall alert = ${firstAlert()}`);
+  // A host reporting neither leaves the row empty.
+  const neither = sampleMetrics();
+  neither.pressure = { available: false, error: "kernel exposes no /proc/pressure (CONFIG_PSI off)" };
+  context.render(neither);
+  assert(memNote().textContent === "" && memNote().title === "" && !memNote().classList.contains("warn") && !memNote().classList.contains("crit"), "a host with no pressure reading left text or colour in the RAM note");
   context.render(sampleMetrics());
   assert(document.getElementById("alertsChip").hidden === true, "pressure alerts did not clear");
+  assert(memNote().textContent === "Pressure low" && !memNote().classList.contains("crit"), "pressure did not return to low");
 }
 assert(document.getElementById("gpuValue").textContent === "25%", "GPU gauge did not render");
 assert(document.getElementById("gpuSub").textContent === "2.0/8.0G", "GPU gauge sub did not render VRAM used/total");
@@ -996,43 +1026,45 @@ assert(document.getElementById("gpuDetail").textContent === "49°C · 112 W", "G
 const hotspotMetrics = sampleMetrics();
 hotspotMetrics.gpu.devices[0].hotspot_temperature_celsius = { available: true, value: 82, unit: "C" };
 context.render(hotspotMetrics);
-assert(document.getElementById("gpuDetail").textContent === "49\u00b0C \u00b7 112 W \u00b7 Hotspot 82\u00b0C", "GPU hotspot was not labeled");
-assert(document.getElementById("gpuDetail").children[0].className === "gpu-hotspot-detail", "hotspot below the guard's warn line did not use neutral styling");
+assert(document.getElementById("gpuDetail").textContent === "49\u00b0C \u00b7 112 W", "the hotspot left the GPU detail row");
+assert(document.getElementById("gpuNote").textContent === "Hotspot 82\u00b0C", "GPU hotspot was not labeled on the note row");
+assert(document.getElementById("gpuNote").children[0].className === "gpu-hotspot-detail", "hotspot below the guard's warn line did not use neutral styling");
 assert(!document.getElementById("gpuDetail").classList.contains("warn"), "hotspot added a core temperature warning");
 // The hotspot colours by the guard's lines (defaults 90/95 without gpu_guard),
 // and only its own span: the core reading beside it is a different sensor.
 hotspotMetrics.gpu.devices[0].hotspot_temperature_celsius = { available: true, value: 91, unit: "C" };
 context.render(hotspotMetrics);
-assert(document.getElementById("gpuDetail").children[0].className === "gpu-hotspot-detail warn", "hotspot over the default warn line was not coloured warn");
+assert(document.getElementById("gpuNote").children[0].className === "gpu-hotspot-detail warn", "hotspot over the default warn line was not coloured warn");
 assert(!document.getElementById("gpuDetail").classList.contains("warn"), "a hot hotspot coloured the core reading");
 hotspotMetrics.gpu.devices[0].hotspot_temperature_celsius = { available: true, value: 96, unit: "C" };
 context.render(hotspotMetrics);
-assert(document.getElementById("gpuDetail").children[0].className === "gpu-hotspot-detail crit", "hotspot over the default critical line was not coloured critical");
+assert(document.getElementById("gpuNote").children[0].className === "gpu-hotspot-detail crit", "hotspot over the default critical line was not coloured critical");
 hotspotMetrics.gpu_guard = { mode: "warn", level: "ok", source: "hotspot", thresholds: { warn_c: 85, critical_c: 97, delta_warn_c: 25 } };
 context.render(hotspotMetrics);
-assert(document.getElementById("gpuDetail").children[0].className === "gpu-hotspot-detail warn", "hotspot colour did not follow the guard's own lines");
+assert(document.getElementById("gpuNote").children[0].className === "gpu-hotspot-detail warn", "hotspot colour did not follow the guard's own lines");
 delete hotspotMetrics.gpu_guard;
 hotspotMetrics.gpu.devices[0].hotspot_temperature_celsius = { available: false, unit: "C" };
 context.render(hotspotMetrics);
-assert(document.getElementById("gpuDetail").textContent === "49\u00b0C \u00b7 112 W", "missing hotspot stayed visible");
+assert(document.getElementById("gpuNote").textContent === "", "missing hotspot stayed visible");
 // VRAM (memory junction) sits after the hotspot, coloured by its own lines
 // (defaults 100/106 without gpu_guard).
 hotspotMetrics.gpu.devices[0].hotspot_temperature_celsius = { available: true, value: 82, unit: "C" };
 hotspotMetrics.gpu.devices[0].vram_temperature_celsius = { available: true, value: 94, unit: "C" };
 context.render(hotspotMetrics);
-assert(document.getElementById("gpuDetail").textContent === "49\u00b0C \u00b7 112 W \u00b7 Hotspot 82\u00b0C \u00b7 VRAM 94\u00b0C", "GPU VRAM was not labeled after the hotspot");
-assert(document.getElementById("gpuDetail").children[1].className === "gpu-vram-detail", "VRAM below its warn line did not use neutral styling");
+assert(document.getElementById("gpuNote").textContent === "Hotspot 82\u00b0C \u00b7 VRAM 94\u00b0C", "GPU VRAM was not labeled after the hotspot");
+assert(document.getElementById("gpuNote").children[1].className === "gpu-vram-detail", "VRAM below its warn line did not use neutral styling");
 hotspotMetrics.gpu.devices[0].vram_temperature_celsius = { available: true, value: 101, unit: "C" };
 context.render(hotspotMetrics);
-assert(document.getElementById("gpuDetail").children[1].className === "gpu-vram-detail warn", "VRAM over the default warn line was not coloured warn");
-assert(document.getElementById("gpuDetail").children[0].className === "gpu-hotspot-detail", "a hot VRAM coloured the hotspot");
+assert(document.getElementById("gpuNote").children[1].className === "gpu-vram-detail warn", "VRAM over the default warn line was not coloured warn");
+assert(document.getElementById("gpuNote").children[0].className === "gpu-hotspot-detail", "a hot VRAM coloured the hotspot");
 hotspotMetrics.gpu_guard = { mode: "warn", level: "ok", source: "hotspot", thresholds: { warn_c: 90, critical_c: 95, delta_warn_c: 20, vram_warn_c: 96, vram_critical_c: 100 } };
 context.render(hotspotMetrics);
-assert(document.getElementById("gpuDetail").children[1].className === "gpu-vram-detail crit", "VRAM colour did not follow the guard's own lines");
+assert(document.getElementById("gpuNote").children[1].className === "gpu-vram-detail crit", "VRAM colour did not follow the guard's own lines");
 delete hotspotMetrics.gpu_guard;
 hotspotMetrics.gpu.devices[0].hotspot_temperature_celsius = { available: false, unit: "C" };
 context.render(hotspotMetrics);
-assert(document.getElementById("gpuDetail").textContent === "49\u00b0C \u00b7 112 W \u00b7 VRAM 101\u00b0C", "VRAM without a hotspot did not render alone");
+assert(document.getElementById("gpuNote").textContent === "VRAM 101\u00b0C", "VRAM without a hotspot did not render alone");
+assert(document.getElementById("gpuDetail").textContent === "49\u00b0C \u00b7 112 W", "GPU detail row changed with the note row");
 context.render(sampleMetrics());
 
 {
@@ -1154,10 +1186,11 @@ assert(document.getElementById("netName").textContent === "BiBi-Pro-Max" && icon
   assert(document.getElementById("netName").textContent === "" && document.getElementById("netName").children.length === 0, "an absent uplink did not leave the NET identity line blank");
   context.render(sampleMetrics());
 }
-// Internet latency (net_latency.go) rides after the uplink name in its own
-// span, with the window in the tooltip, and leaves the plain line when absent.
+// Internet latency (net_latency.go) has the NET card's detail row, with the
+// window in the tooltip; the identity line stays the uplink alone.
 {
   const netName = document.getElementById("netName");
+  const netLatency = document.getElementById("netDetail");
   const probed = sampleMetrics();
   probed.network.latency = {
     available: true, target: "1.1.1.1:443", method: "tcp-connect", interval_seconds: 5, window_seconds: 300,
@@ -1169,37 +1202,37 @@ assert(document.getElementById("netName").textContent === "BiBi-Pro-Max" && icon
     probes: 60, failures: 0, updated_at: new Date(fakeNow).toISOString(),
   };
   context.render(probed);
-  assert(netName.textContent === "BiBi-Pro-Max \u00b7 12 ms" && iconOf(netName) === "wifi", `NET line with latency = ${JSON.stringify(netName.textContent)}`);
-  assert(netName.classList.contains("has-latency"), "NET line with latency lost its flex class");
-  const latencySpan = netName.children[netName.children.length - 1];
-  assert(latencySpan.className === "net-latency", `latency span class = ${latencySpan.className}`);
-  assert(netName.title.includes("TCP connect to 1.1.1.1:443") && netName.title.includes("avg 14 ms, min 4.3, max 31") && netName.title.includes("Loss 0% of 60 probes"), `latency title = ${netName.title}`);
-  const firstSpan = latencySpan;
+  assert(netName.textContent === "BiBi-Pro-Max" && iconOf(netName) === "wifi", `NET identity line with latency = ${JSON.stringify(netName.textContent)}`);
+  assert(netLatency.textContent === "12 ms", `NET latency row = ${JSON.stringify(netLatency.textContent)}`);
+  assert(!netLatency.classList.contains("warn") && !netLatency.classList.contains("crit"), "a healthy latency was coloured");
+  assert(netLatency.title.includes("TCP connect to 1.1.1.1:443") && netLatency.title.includes("avg 14 ms, min 4.3, max 31") && netLatency.title.includes("Loss 0% of 60 probes"), `latency title = ${netLatency.title}`);
+  const firstKey = netLatency.dataset.latency;
+  netLatency.textContent = "sentinel";
   context.render(probed);
-  assert(netName.children[netName.children.length - 1] === firstSpan, "an unchanged latency rebuilt the aria-live NET line");
+  assert(netLatency.textContent === "sentinel" && netLatency.dataset.latency === firstKey, "an unchanged latency rewrote the aria-live NET row");
 
   probed.network.latency.loss_percent = { available: true, value: 3.3, unit: "%" };
   probed.network.latency.failures = 2;
   context.render(probed);
-  assert(netName.textContent.endsWith("12 ms \u00b7 3.3% loss"), `NET line with loss = ${netName.textContent}`);
-  assert(netName.children[netName.children.length - 1].className === "net-latency warn", "loss did not colour the latency warn");
+  assert(netLatency.textContent === "12 ms \u00b7 3.3% loss", `NET row with loss = ${netLatency.textContent}`);
+  assert(netLatency.classList.contains("warn"), "loss did not colour the latency warn");
 
   probed.network.latency.last_ms = { available: false, unit: "ms", error: "connection refused" };
   context.render(probed);
-  assert(netName.textContent.endsWith("\u00b7 no reply") && netName.children[netName.children.length - 1].className === "net-latency crit", `NET line after a failed probe = ${netName.textContent}`);
-  assert(netName.title.includes("Last probe failed: connection refused"), `failed probe title = ${netName.title}`);
+  assert(netLatency.textContent === "no reply" && netLatency.classList.contains("crit") && !netLatency.classList.contains("warn"), `NET row after a failed probe = ${netLatency.textContent}`);
+  assert(netLatency.title.includes("Last probe failed: connection refused"), `failed probe title = ${netLatency.title}`);
 
   probed.network.uplink = { available: false };
   context.render(probed);
-  assert(netName.textContent === "no reply", `latency without an uplink = ${JSON.stringify(netName.textContent)}`);
+  assert(netName.textContent === "" && netLatency.textContent === "no reply", `latency without an uplink = ${JSON.stringify(netLatency.textContent)}`);
 
-  // Before the first probe, and with the prober off, the line is the uplink alone.
+  // Before the first probe, and with the prober off, the row reads "--".
   const waiting = sampleMetrics();
   waiting.network.latency = { available: false, target: "1.1.1.1:443", method: "tcp-connect", interval_seconds: 5, window_seconds: 300, probes: 0, failures: 0, error: "waiting for the first probe" };
   context.render(waiting);
-  assert(netName.textContent === "BiBi-Pro-Max" && !netName.classList.contains("has-latency") && netName.title === "", "a waiting prober changed the NET line");
+  assert(netName.textContent === "BiBi-Pro-Max" && netLatency.textContent === "--" && netLatency.title === "" && !netLatency.classList.contains("crit"), "a waiting prober did not leave the NET row empty");
   context.render(sampleMetrics());
-  assert(netName.textContent === "BiBi-Pro-Max" && netName.dataset.latency === undefined, "no latency did not restore the plain NET line");
+  assert(netName.textContent === "BiBi-Pro-Max" && netLatency.textContent === "--", "no latency did not leave the NET row empty");
 }
 // Docker containers (docker.go): a "More status" panel only with -docker.
 {
@@ -1264,11 +1297,11 @@ assert(document.getElementById("storageSummary").textContent === "3 drives", "st
   assert(storageRows[2].children[3]?.className === "storage-note", "storage row 2 did not render its temperature note");
   assert(storageRows[2].children[3].textContent === "No temperature: USB enclosure: bridge does not expose live SMART temperature", "storage row 2 note did not name the reason");
 }
-assert(document.getElementById("netDetail").textContent === "Tailscale", "NET card detail did not render the Tailscale label");
+assert(document.getElementById("netNote").textContent === "Tailscale", "NET card note did not render the Tailscale label");
 {
-  const netChildren = document.getElementById("netDetail").children;
-  assert(netChildren.length === 3, "NET card detail did not render a Tailscale label plus two status pills");
-  assert(netChildren[0].textContent === "Tailscale", "NET card detail did not lead with the 'Tailscale' label");
+  const netChildren = document.getElementById("netNote").children;
+  assert(netChildren.length === 3, "NET card note did not render a Tailscale label plus two status pills");
+  assert(netChildren[0].textContent === "Tailscale", "NET card note did not lead with the 'Tailscale' label");
   const tsPills = [netChildren[1], netChildren[2]];
   assert(tsPills[0].getAttribute("aria-label") === "Tailscale online", "NET Tailscale pill did not report online state");
   assert(tsPills[0].classList.values.has("ts-on") === true, "NET Tailscale pill was not coloured online");
@@ -1403,7 +1436,7 @@ assert(document.getElementById("agentMeta").textContent === "up 0m / memory / ap
 context.renderStatus({ ...sampleStatus(), dashboard_build: "sysmon-static-v99" });
 assert(document.getElementById("issuesPanel").hidden === false, "stale dashboard build did not show issues panel");
 assert(document.getElementById("issuesSummary").textContent === "1 issue", "stale dashboard build issue count did not render");
-assert(document.getElementById("issuesList").children[0].textContent === "dashboard build stale: app sysmon-static-v179, server sysmon-static-v99; tap status strip to refresh app or re-add Home Screen app", "stale dashboard build issue did not render");
+assert(document.getElementById("issuesList").children[0].textContent === "dashboard build stale: app sysmon-static-v181, server sysmon-static-v99; tap status strip to refresh app or re-add Home Screen app", "stale dashboard build issue did not render");
 // A stale shell now self-heals: detecting the mismatch is enough, no tap
 // required. (The tap remains as a manual fallback.) The refresh is
 // fire-and-forget from a synchronous render, so drain more than one turn.
@@ -1451,7 +1484,7 @@ assert(document.getElementById("agentMeta").textContent === "up 1h 2m / saved / 
 assert(document.getElementById("issuesPanel").hidden === true, "matching dashboard build did not clear stale-build issue");
 context.renderStatus(sampleObservedStatus({ dashboard_build: "sysmon-static-v80" }));
 assert(document.getElementById("issuesPanel").hidden === false, "stale client-check build did not show issues panel");
-assert(document.getElementById("issuesList").children[0].textContent === "latest client check stale: client sysmon-static-v80, app sysmon-static-v179; reload or re-add Home Screen app", "stale client-check build issue did not render");
+assert(document.getElementById("issuesList").children[0].textContent === "latest client check stale: client sysmon-static-v80, app sysmon-static-v181; reload or re-add Home Screen app", "stale client-check build issue did not render");
 context.renderStatus(sampleStatus());
 context.renderStatus(sampleObservedStatus({ last_seen: new Date(fakeNow - 120_000).toISOString() }));
 assert(document.getElementById("issuesPanel").hidden === false, "stale client-check timestamp did not show issues panel");
@@ -1461,7 +1494,7 @@ context.renderStatus({
   client_check: {
     seen: true,
     last_seen: new Date(fakeNow - 1_000).toISOString(),
-    dashboard_build: "sysmon-static-v179",
+    dashboard_build: "sysmon-static-v181",
     user_agent: "Mozilla/5.0 (X11; Linux x86_64) Firefox/128.0",
     viewport_width: 1440,
     viewport_height: 900,
@@ -1471,7 +1504,7 @@ context.renderStatus({
   device_client_check: {
     seen: true,
     last_seen: new Date(fakeNow - 120_000).toISOString(),
-    dashboard_build: "sysmon-static-v179",
+    dashboard_build: "sysmon-static-v181",
     user_agent: "Mozilla/5.0 iPhone Mobile Safari",
     viewport_width: 390,
     viewport_height: 844,
@@ -1606,7 +1639,7 @@ assert(context.intervalCountForDelay(60000) === 1, "visible dashboard did not re
 assert(context.intervalCountForDelay(30000) === 1, "visible dashboard did not register the client-check timer");
 assert(context.intervalCountForDelay(5000) === 1, "visible dashboard did not register the stale-sample timer");
 assert(initialPassiveClientCheck.viewport_width === 390, "client check did not include viewport width");
-assert(initialPassiveClientCheck.dashboard_build === "sysmon-static-v179", "client check did not include current dashboard build");
+assert(initialPassiveClientCheck.dashboard_build === "sysmon-static-v181", "client check did not include current dashboard build");
 assert(initialPassiveClientCheck.viewport_height === 844, "client check did not include viewport height");
 assert(initialPassiveClientCheck.screen_width === 390, "client check did not include screen width");
 assert(initialPassiveClientCheck.screen_height === 844, "client check did not include screen height");
@@ -3550,7 +3583,7 @@ assert(!document.getElementById("micCtl").classList.contains("activity-active"),
   };
   const hostsPayload = {
     hosts: [
-      { id: "local", name: "labbox", self: true, source: "local", online: true, os: "linux", dashboard_build: "sysmon-static-v179" },
+      { id: "local", name: "labbox", self: true, source: "local", online: true, os: "linux", dashboard_build: "sysmon-static-v181" },
       { id: "peer", name: "peer", source: "tailscale", online: true, os: "windows", dashboard_build: "sysmon-static-v99", address: "peer.tailnet.example:9443" },
       { id: "gone", name: "gone", source: "configured", online: false, error: "dial: connection refused" },
     ],

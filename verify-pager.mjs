@@ -199,9 +199,23 @@ window.addEventListener("load", function () {
     gauge.querySelector(".gauge-value").innerHTML = gaugeSamples[index];
     gauge.querySelector(".gauge-sub").textContent = gaugeSubSamples[index];
   });
+  // The text rows under each gauge, filled with the widest reading each one
+  // is sized for (styles.css: .card-detail 9.4cqw, .card-note 7.6cqw). The GPU
+  // name is longer than any row fits on purpose: an identity line ends in an
+  // ellipsis instead of growing the card.
+  document.getElementById("cpuName").textContent = "AMD Ryzen 9 7950X";
   document.getElementById("gpuName").textContent = "NVIDIA GeForce RTX 4090 Founders Edition";
+  document.getElementById("memName").textContent = "DDR5 \u00b7 6000/4800 JEDEC";
+  document.getElementById("netName").innerHTML = '<svg class="icon"><use href="#icon-ethernet"></use></svg>Ethernet \u00b7 2.5 Gb/s';
   var gpuDetail = document.getElementById("gpuDetail");
-  gpuDetail.innerHTML = '49\u00b0C \u00b7 112 W<span class="gpu-hotspot-detail"> \u00b7 Hotspot 82\u00b0C</span>';
+  gpuDetail.textContent = "49\u00b0C \u00b7 112 W";
+  var gpuNote = document.getElementById("gpuNote");
+  gpuNote.innerHTML = '<span class="gpu-hotspot-detail">Hotspot 85\u00b0C</span><span class="gpu-vram-detail"> \u00b7 VRAM 94\u00b0C</span>';
+  document.getElementById("memDetail").textContent = "12.3 GB swap";
+  document.getElementById("memNote").textContent = "Pressure critical";
+  document.getElementById("netDetail").textContent = "150 ms \u00b7 12.5% loss";
+  var tsPill = '<span class="ts-pill ts-on" role="img"><svg viewBox="0 0 24 24" width="14" height="14"><circle cx="12" cy="12" r="8" fill="currentColor"></circle></svg></span>';
+  document.getElementById("netNote").innerHTML = '<span class="ts-label">Tailscale</span>' + tsPill + tsPill;
   var trends = ["gpuTrend", "memTrend", "netTrend"].map(function (id) {
     var trend = document.getElementById(id);
     for (var i = 0; i < 24; i++) {
@@ -212,9 +226,10 @@ window.addEventListener("load", function () {
     }
     return trend;
   });
-  document.getElementById("cpuDetail").textContent = "58 C / 60 W";
+  document.getElementById("cpuDetail").textContent = "100\u00b0C \u00b7 150 / 230 W";
+  document.getElementById("cpuNote").textContent = "Busy Threads 32/32";
   var cores = document.getElementById("cpuCores");
-  cores.innerHTML = '<span class="core-grid-label">Busy Threads 0/32</span><span class="core-grid-bars">' +
+  cores.innerHTML = '<span class="core-grid-bars">' +
     '<span class="core-bar" style="--h:6%"></span>'.repeat(32) + '</span>';
   var chartRows = [cores].concat(trends);
   var shell = document.querySelector(".shell");
@@ -261,8 +276,6 @@ window.addEventListener("load", function () {
   var pages = Array.prototype.slice.call(document.querySelectorAll(".page"));
   var alertsPanelEl = document.getElementById("alertsPanel");
   var alertsChipEl = document.getElementById("alertsChip");
-  var cpuReading = document.createRange();
-  cpuReading.selectNodeContents(document.getElementById("cpuDetail"));
   var report = {
     header: { identityTop: identityRect.top, identityBottom: identityRect.bottom,
       identityRight: identityRect.right, statusTop: statusRect.top,
@@ -311,10 +324,18 @@ window.addEventListener("load", function () {
         cardTop: gauge.closest(".metric-card").getBoundingClientRect().top,
         labelTop: gauge.nextElementSibling.getBoundingClientRect().top };
     }),
-    cpuBusyTop: cores.firstElementChild.getBoundingClientRect().top,
-    cpuBusyBottom: cores.firstElementChild.getBoundingClientRect().bottom,
-    cpuBarsTop: cores.lastElementChild.getBoundingClientRect().top,
-    cpuReadingBottom: cpuReading.getBoundingClientRect().bottom,
+    // Each card's rows under the gauge, top to bottom: label, identity,
+    // detail, note and the chart row.
+    cardRows: Array.from(document.querySelectorAll(".metric-card")).map(function (card) {
+      var cardRect = card.getBoundingClientRect();
+      return { card: card.querySelector(".metric-label").textContent, cardTop: cardRect.top, cardBottom: cardRect.bottom,
+        rows: [".metric-label", ".card-id", ".card-detail", ".card-note", ".core-grid, .sparkline"].map(function (selector) {
+          var row = card.querySelector(selector);
+          var rect = row.getBoundingClientRect();
+          return { selector: selector, id: row.id, text: row.textContent, top: rect.top, bottom: rect.bottom,
+            width: row.clientWidth, contentWidth: row.scrollWidth, height: row.clientHeight, contentHeight: row.scrollHeight };
+        }) };
+    }),
     chartRows: chartRows.map(function (chart) {
       var rect = chart.getBoundingClientRect();
       var card = chart.closest(".metric-card").getBoundingClientRect();
@@ -332,11 +353,7 @@ window.addEventListener("load", function () {
         bars: Array.from(trend.children).map(function (bar) { return bar.getBoundingClientRect().height; }) };
     }),
     cssLoaded: getComputedStyle(shell).display === "flex",
-    gpuDetailWidth: gpuDetail.clientWidth,
-    gpuDetailContentWidth: gpuDetail.scrollWidth,
-    gpuDetailHeight: gpuDetail.clientHeight,
-    gpuDetailContentHeight: gpuDetail.scrollHeight,
-    hotspotColor: getComputedStyle(gpuDetail.querySelector(".gpu-hotspot-detail")).color,
+    hotspotColor: getComputedStyle(gpuNote.querySelector(".gpu-hotspot-detail")).color,
     neutralColor: getComputedStyle(shell).getPropertyValue("--muted").trim(),
     viewport: window.innerHeight,
     viewportWidth: window.innerWidth,
@@ -512,8 +529,38 @@ function assertPagerInvariants(m) {
   if (m.gauges.some((gauge) => gauge.top < gauge.cardTop || gauge.bottom > gauge.labelTop)) {
     throw new Error("Gauge is clipped or overlaps its label: " + JSON.stringify(m.gauges));
   }
-  if (m.cpuBusyBottom > m.cpuBarsTop || m.cpuBusyTop < m.cpuReadingBottom) {
-    throw new Error("Busy Threads label overlaps CPU readings or bars");
+  // The rows under each gauge: in order without overlapping, inside the card,
+  // the readings whole (the identity line may end in an ellipsis), and each
+  // row at the same height as the same row of every card beside it.
+  for (const card of m.cardRows) {
+    card.rows.forEach((row, index) => {
+      const next = card.rows[index + 1];
+      if (next && row.bottom > next.top + 0.5) {
+        throw new Error(`${card.card} card rows overlap: ${JSON.stringify(card)}`);
+      }
+      if (row.bottom > card.cardBottom + 0.5) {
+        throw new Error(`${card.card} card row ${row.selector} runs out of its card: ${JSON.stringify(card)}`);
+      }
+      if ((row.selector === ".card-detail" || row.selector === ".card-note") &&
+          (row.contentWidth > row.width + 1 || row.contentHeight > row.height + 1)) {
+        throw new Error(`${card.card} card reading is cut off: ${JSON.stringify(row)}`);
+      }
+    });
+    if (card.card !== "GPU") {
+      const id = card.rows[1];
+      if (id.contentWidth > id.width + 1) {
+        throw new Error(`${card.card} identity line is cut off: ${JSON.stringify(id)}`);
+      }
+    }
+    for (const other of m.cardRows) {
+      if (Math.abs(card.cardTop - other.cardTop) >= 1) continue;
+      card.rows.forEach((row, index) => {
+        if (Math.abs(row.top - other.rows[index].top) > 1 || Math.abs(row.bottom - other.rows[index].bottom) > 1) {
+          throw new Error(`${row.selector} is misaligned between the ${card.card} and ${other.card} cards: ` +
+            `${JSON.stringify(row)} vs ${JSON.stringify(other.rows[index])}`);
+        }
+      });
+    }
   }
   for (const chart of m.chartRows) {
     if (Math.abs(chart.height - 24) > 0.5 || chart.bottom > chart.cardBottom || chart.bottom > chart.pageBottom || chart.pageContentHeight > chart.pageHeight + 1) {
@@ -529,9 +576,6 @@ function assertPagerInvariants(m) {
     if (trend.bars.length !== 24 || trend.height < 12 || trend.top < trend.detailBottom || trend.bars.some((height) => height < 3)) {
       throw new Error(`${trend.id} history is missing, squeezed, or overlaps its details: ${JSON.stringify(trend)}`);
     }
-  }
-  if (m.gpuDetailContentWidth > m.gpuDetailWidth + 1 || m.gpuDetailContentHeight > m.gpuDetailHeight + 1) {
-    throw new Error("GPU hotspot detail is clipped or overflows its card");
   }
   const detail =
     `viewport=${m.viewport} document=${m.documentScrollHeight} shell=${m.shellHeight} pager=${m.pagerHeight} ` +

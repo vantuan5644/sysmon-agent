@@ -175,7 +175,7 @@ const state = {
 
 const refreshOptionsMS = [250, 500, 1000, 2000];
 const panelOptions = ["all", "performance", "storage", "network", "sensors", "gpu"];
-const dashboardBuild = "sysmon-static-v179";
+const dashboardBuild = "sysmon-static-v181";
 const netRingReferenceBytesPerSecond = 125000000;
 const netRingWarnPercent = 90;
 // clockRingReferenceMHz is the fallback ceiling for the CPU inner ring when the
@@ -271,13 +271,22 @@ const clientCheckDebounceMS = 500;
 // not linger but long enough to land the confirming second tap.
 const controlArmWindowMS = 3000;
 const collapsedIssueLimit = 5;
-// Memory pressure (pressure.go) has no gauge, so it alerts from fixed limits a
-// healthy host never reaches: commit charge near its limit is when Windows
-// allocations start failing, and "full" memory pressure means no task made
-// progress for that share of the last 10 s. Fixed so neither can become an
-// alert that never clears on a host that simply runs warm.
-const commitAlertPercent = 90;
-const memoryStallAlertPercent = 10;
+// Memory pressure (pressure.go) is measured differently on each OS: Linux
+// reports PSI stall time, Windows the commit charge against its commit limit.
+// The two are on different scales (a healthy Windows host commits 50-70%, a
+// healthy Linux host stalls under 1%), so the dashboard never shows either
+// number under the shared name. Each is judged against these fixed limits into
+// one level, "Pressure low", "high" or "critical", on both OSs; the reading
+// itself is named only in the tooltip and the alert ("commit", "stall some",
+// "stall full"). Critical is where the alert fires: commit near its limit is
+// when Windows allocations start failing, and a "full" stall means no task
+// made progress for that share of the last 10 s. Fixed and high, so neither
+// becomes an alert that never clears on a host that simply runs warm.
+const commitHighPercent = 80;
+const commitCriticalPercent = 90;
+const stallSomeHighPercent = 10;
+const stallFullCriticalPercent = 10;
+const memoryPressureLevels = ["low", "high", "critical"];
 // Index of the "More status" page, which owns the Alerts + Storage + Issues
 // panels. Never conditional (only the AI usage page is), so a static index
 // is safe here -- pagerGoTo still resolves it through the VISIBLE dot set.
@@ -3341,8 +3350,10 @@ function metricAlertMessages(metrics) {
     }
     addTemperatureAlert(messages, sensor.name || "sensor", numberMetric(sensor.celsius), thresholdValue("temp_warn_c"));
   }
-  addPercentAlert(messages, "RAM commit", capacityPercent(metrics?.memory_commit), commitAlertPercent);
-  addPercentAlert(messages, "Memory stall", numberMetric(metrics?.pressure?.memory_full), memoryStallAlertPercent);
+  const pressure = memoryPressure(metrics);
+  if (pressure && pressure.level === "critical") {
+    messages.push(`Memory pressure critical (${pressure.critical.join(", ")})`);
+  }
   addGPUGuardAlerts(messages, gpuGuardState(metrics));
   addHostAlerts(messages, metrics?.host_alerts);
   return messages;
@@ -4025,15 +4036,21 @@ function sparklineBar(sample, warnThreshold) {
   return bar;
 }
 
-// renderCoreGrid fills the CPU card's per-core strip from metrics.cpu_cores: a
-// "Busy Threads N/M" count above one thin bar per logical core (bar height = that
-// core's busy %, highlighted when at/above the busy threshold). It answers
-// "single- or multi-threaded?" -- a question the averaged cpu_percent hides. The
-// element is left empty (CSS-hidden) when per-core data is unavailable.
+// renderCoreGrid fills the CPU card's per-core strip from metrics.cpu_cores:
+// one thin bar per logical core (bar height = that core's busy %, highlighted
+// when at/above the busy threshold), with the "Busy Threads N/M" count on the
+// card's note row above it. It answers "single- or multi-threaded?" -- a
+// question the averaged cpu_percent hides. Both are left empty when per-core
+// data is unavailable; the rows keep their height, so the cards stay aligned.
 function renderCoreGrid(cores) {
   const el = $("cpuCores");
+  const note = $("cpuNote");
   if (!el) { return; }
   el.textContent = "";
+  if (note) {
+    note.textContent = "";
+    note.classList.remove("busy");
+  }
   if (!cores || !cores.available || !Array.isArray(cores.cores) || cores.cores.length === 0) {
     return;
   }
@@ -4041,11 +4058,10 @@ function renderCoreGrid(cores) {
   const busy = Number.isFinite(cores.busy) ? cores.busy : 0;
   const threshold = finiteNumber(cores.busy_threshold);
 
-  const label = document.createElement("span");
-  label.className = "core-grid-label";
-  label.textContent = `Busy Threads ${busy}/${count}`;
-  if (busy > 0) { label.classList.add("busy"); }
-  el.append(label);
+  if (note) {
+    note.textContent = `Busy Threads ${busy}/${count}`;
+    if (busy > 0) { note.classList.add("busy"); }
+  }
 
   const bars = document.createElement("span");
   bars.className = "core-grid-bars";
@@ -4060,11 +4076,14 @@ function renderCoreGrid(cores) {
   el.append(bars);
 }
 
-// renderPrimaryCardDetails fills the small detail line under each gauge with the
-// readings NOT already shown by the rings/center labels: CPU/GPU temperature and
-// power draw, RAM headroom, and the host's Tailscale connectivity (online +
-// exit-node state) under the NET card. The detail line is colour-coded by the
-// temperature threshold for the CPU and GPU cards.
+// renderPrimaryCardDetails fills the two rows under each card's identity line
+// with the readings NOT already shown by the rings/center labels. The detail
+// row holds the main reading: CPU/GPU temperature and power draw, RAM swap,
+// and internet latency on NET. The note row below it holds the second one:
+// busy threads, GPU hotspot/VRAM, RAM pressure, and Tailscale (online +
+// exit-node state). Each row is a single line, so the four cards keep the same
+// rows at the same height. The detail row is colour-coded by the temperature
+// threshold for the CPU and GPU cards.
 function renderPrimaryCardDetails(metrics, primaryGPU) {
   const tempWarn = thresholdValue("temp_warn_c");
 
@@ -4092,62 +4111,95 @@ function renderPrimaryCardDetails(metrics, primaryGPU) {
     gpuTemp.available ? formatTemp(gpuTemp.value) : "",
     gpuPower.available ? formatPower(gpuPower.value) : "",
   ]), gpuTemp, tempWarn);
-  // Hotspot and VRAM are coloured by the GPU guard's lines, apart from the
-  // core's warn colour on the rest of the line: different sensors, different
-  // limits.
+  // Hotspot and VRAM sit on the note row, each coloured by the GPU guard's
+  // lines, apart from the core's warn colour on the detail row: different
+  // sensors, different limits.
   const gpuVRAM = primaryGPU ? numberMetric(primaryGPU.vram_temperature_celsius) : unavailable();
-  let gpuDetailHasText = gpuTemp.available || gpuPower.available;
-  if (!gpuDetailHasText && (gpuHotspot.available || gpuVRAM.available)) $("gpuDetail").textContent = "";
+  const gpuNote = $("gpuNote");
+  gpuNote.textContent = "";
   if (gpuHotspot.available) {
-    $("gpuDetail").append(gpuTempSpan("gpu-hotspot-detail", "Hotspot", gpuHotspot.value, gpuGuardLines(gpuGuardState(metrics), primaryGPU), gpuDetailHasText));
-    gpuDetailHasText = true;
+    gpuNote.append(gpuTempSpan("gpu-hotspot-detail", "Hotspot", gpuHotspot.value, gpuGuardLines(gpuGuardState(metrics), primaryGPU), false));
   }
   if (gpuVRAM.available) {
-    $("gpuDetail").append(gpuTempSpan("gpu-vram-detail", "VRAM", gpuVRAM.value, gpuGuardVRAMLines(gpuGuardState(metrics), primaryGPU), gpuDetailHasText));
+    gpuNote.append(gpuTempSpan("gpu-vram-detail", "VRAM", gpuVRAM.value, gpuGuardVRAMLines(gpuGuardState(metrics), primaryGPU), gpuHotspot.available));
   }
   $("gpuDetail").title = gpuDetailTitle(primaryGPU);
 
   const swap = capacityPercent(metrics.memory_swap);
-  setCardDetail("memDetail", joinDetail([
-    swap.available ? `${formatBytes(swap.usedBytes)} swap` : "no swap",
-    memoryPressureDetail(metrics),
-  ]), null, null);
-  $("memDetail").title = memoryPressureTitle(metrics);
+  setCardDetail("memDetail", swap.available ? `${formatBytes(swap.usedBytes)} swap` : "no swap", null, null);
+  const memNote = $("memNote");
+  const pressure = memoryPressure(metrics);
+  memNote.classList.remove("warn", "crit");
+  if (pressure && pressure.level !== "low") {
+    memNote.classList.add(pressure.level === "critical" ? "crit" : "warn");
+  }
+  memNote.textContent = pressure ? `Pressure ${pressure.level}` : "";
+  memNote.title = pressure ? pressure.title : "";
 
-  renderNetDetail(metrics.tailscale);
+  renderNetLatency(metrics.network && metrics.network.latency);
+  renderTailscaleNote(metrics.tailscale);
 }
 
-// memoryPressureDetail is the RAM card's answer to "is anything short of
-// memory" (pressure.go): Linux PSI "some" (share of the last 10 s in which at
-// least one task waited on memory), or on Windows the commit charge against
-// the commit limit. Empty when the host reports neither.
-function memoryPressureDetail(metrics) {
-  const stall = numberMetric(metrics?.pressure?.memory_some);
-  if (stall.available) {
-    return `stall ${formatPressure(stall.value)}`;
-  }
-  const commit = capacityPercent(metrics?.memory_commit);
-  if (commit.available) {
-    return `commit ${Math.round(commit.value)}%`;
-  }
-  return "";
-}
-
-function memoryPressureTitle(metrics) {
+// memoryPressure is the RAM card's answer to "is anything short of memory",
+// the same on every OS: { level, critical, title }, or null when the host
+// reports no pressure reading. level ("low", "high", "critical") is the worse
+// of the readings present: Linux PSI memory stall (high from 10% "some", the
+// share of the last 10 s in which at least one task waited on memory; critical
+// from 10% "full", in which every task did), Windows commit charge (high from
+// 80% of the commit limit, critical from 90%). critical names each reading at
+// its critical limit for the alert; title names every reading and its limits.
+function memoryPressure(metrics) {
+  let rank = -1;
+  const critical = [];
+  const title = [];
   const pressure = metrics?.pressure;
-  if (pressure?.available) {
-    const pair = (some, full) => {
-      const s = numberMetric(some);
-      const f = numberMetric(full);
-      return [s.available ? `some ${formatPressure(s.value)}` : "", f.available ? `full ${formatPressure(f.value)}` : ""].filter(Boolean).join(", ") || "--";
-    };
-    return `Pressure stall, 10 s average. CPU: ${pair(pressure.cpu_some)}. Memory: ${pair(pressure.memory_some, pressure.memory_full)}. IO: ${pair(pressure.io_some, pressure.io_full)}.`;
+  const some = numberMetric(pressure?.memory_some);
+  const full = numberMetric(pressure?.memory_full);
+  if (some.available || full.available) {
+    let stallRank = 0;
+    if (some.available && some.value >= stallSomeHighPercent) {
+      stallRank = 1;
+    }
+    if (full.available && full.value >= stallFullCriticalPercent) {
+      stallRank = 2;
+      critical.push(`stall full ${formatPressure(full.value)}`);
+    }
+    rank = Math.max(rank, stallRank);
+    title.push(`Stall ${stallPair(some, full)} (10 s average). High from stall some ${stallSomeHighPercent}%, critical from stall full ${stallFullCriticalPercent}%.`);
+    const cpu = stallPair(pressure?.cpu_some);
+    const io = stallPair(pressure?.io_some, pressure?.io_full);
+    if (cpu) {
+      title.push(`CPU stall ${cpu}.`);
+    }
+    if (io) {
+      title.push(`IO stall ${io}.`);
+    }
   }
   const commit = capacityPercent(metrics?.memory_commit);
   if (commit.available) {
-    return `Committed ${formatBytes(commit.usedBytes)} of the ${formatBytes(commit.totalBytes)} commit limit (RAM plus page files)`;
+    let commitRank = 0;
+    if (commit.value >= commitHighPercent) {
+      commitRank = 1;
+    }
+    if (commit.value >= commitCriticalPercent) {
+      commitRank = 2;
+      critical.push(`commit ${Math.round(commit.value)}%`);
+    }
+    rank = Math.max(rank, commitRank);
+    title.push(`Commit ${Math.round(commit.value)}%: ${formatBytes(commit.usedBytes)} of the ${formatBytes(commit.totalBytes)} commit limit (RAM plus page files). High from commit ${commitHighPercent}%, critical from commit ${commitCriticalPercent}%.`);
   }
-  return "";
+  if (rank < 0) {
+    return null;
+  }
+  return { level: memoryPressureLevels[rank], critical, title: title.join(" ") };
+}
+
+// stallPair formats a PSI some/full pair as "some 0.4%, full 0.0%", leaving
+// out a half the host does not report; empty when it reports neither.
+function stallPair(some, full) {
+  const s = numberMetric(some);
+  const f = numberMetric(full);
+  return [s.available ? `some ${formatPressure(s.value)}` : "", f.available ? `full ${formatPressure(f.value)}` : ""].filter(Boolean).join(", ");
 }
 
 function formatPressure(value) {
@@ -5189,7 +5241,7 @@ function renderCardIdentities(metrics, primaryGPU) {
   const memGauge = $("memGauge");
   if (memGauge) { memGauge.title = memorySpeedTitle(metrics.memory_speed); }
 
-  renderNetName(metrics.network && metrics.network.uplink, metrics.network && metrics.network.latency);
+  renderNetName(metrics.network && metrics.network.uplink);
 }
 
 // uplinkDisplay describes the active network identity: an icon for the link kind
@@ -5210,51 +5262,40 @@ function uplinkDisplay(uplink) {
   return { icon: "", text: name };
 }
 
-// renderNetName paints the NET card's identity line. It runs on every frame, and
-// the line is an aria-live region, so an unchanged uplink leaves the DOM alone.
-// With the agent's internet latency prober on (net_latency.go) the line also
-// carries the newest connect time after the uplink name, in its own span so a
-// long SSID ellipsizes and the latency stays visible; its tooltip holds the
-// 5-minute window. Without a latency reading the line is exactly the uplink.
-function renderNetName(uplink, latency) {
+// renderNetName paints the NET card's identity line: the link-kind icon and the
+// uplink name. It runs on every frame, and the line is an aria-live region, so
+// an unchanged uplink leaves the DOM alone. The internet latency has its own
+// row below (renderNetLatency), so a long SSID never pushes it out of view.
+function renderNetName(uplink) {
   const el = $("netName");
   if (!el) { return; }
   const { icon, text } = uplinkDisplay(uplink);
-  const lat = latencyDisplay(latency);
-  if (!lat) {
-    if (el.dataset.latency) {
-      delete el.dataset.latency;
-      el.classList.remove("has-latency");
-      el.title = "";
-      el.textContent = "";
-    }
-    if (shownIcon(el) === icon && el.textContent === text) { return; }
-    el.textContent = "";
-    if (!text) { return; }
-    if (icon) { el.append(iconElement(icon)); }
-    el.append(text);
-    return;
-  }
-  const key = `${icon}|${text}|${lat.text}|${lat.level}|${lat.title}`;
-  if (el.dataset.latency === key) { return; }
-  el.dataset.latency = key;
-  el.classList.add("has-latency");
-  el.title = lat.title;
+  if (shownIcon(el) === icon && el.textContent === text) { return; }
   el.textContent = "";
+  if (!text) { return; }
   if (icon) { el.append(iconElement(icon)); }
-  if (text) {
-    const name = document.createElement("span");
-    name.className = "net-uplink";
-    name.textContent = text;
-    el.append(name);
-  }
-  const value = document.createElement("span");
-  value.className = lat.level ? `net-latency ${lat.level}` : "net-latency";
-  value.textContent = text ? ` \u00b7 ${lat.text}` : lat.text;
-  el.append(value);
+  el.append(text);
 }
 
-// latencyDisplay turns metrics.network.latency into the NET line's short label
+// renderNetLatency paints the NET card's detail row with the internet latency
+// prober's newest connect time (net_latency.go), coloured warn/crit, with the
+// 5-minute window in its tooltip. Before the first probe, and with the prober
+// off, the row reads "--" like any other missing reading. The row is an
+// aria-live region, so an unchanged reading leaves the DOM alone.
+function renderNetLatency(latency) {
+  const el = $("netDetail");
+  if (!el) { return; }
+  const lat = latencyDisplay(latency) || { text: "--", level: "", title: "" };
+  const key = `${lat.text}|${lat.level}|${lat.title}`;
+  if (el.dataset.latency === key) { return; }
+  el.dataset.latency = key;
+  el.classList.remove("warn", "crit");
+  if (lat.level) { el.classList.add(lat.level); }
+  el.title = lat.title;
+  el.textContent = lat.text;
+}
+
+// latencyDisplay turns metrics.network.latency into the NET detail row's label
 // ("12 ms", "12 ms · 5% loss", "no reply"), a warn/crit level and a tooltip
 // with the window. null when the prober is off or has not probed yet.
 function latencyDisplay(latency) {
@@ -5306,14 +5347,13 @@ function nonEmptyText(value) {
   return typeof value === "string" ? value.trim() : "";
 }
 
-// renderNetDetail fills the NET card's detail line with a "Tailscale" label
+// renderTailscaleNote fills the NET card's note row with a "Tailscale" label
 // followed by two connectivity icons -- a mesh icon (online/offline) and an
 // exit-node icon (on/off). The icons carry no text of their own; their state is
 // the colour plus an aria-label, and the leading label names what they describe.
-function renderNetDetail(tailscale) {
-  const el = $("netDetail");
+function renderTailscaleNote(tailscale) {
+  const el = $("netNote");
   if (!el) { return; }
-  el.classList.remove("warn", "crit");
   el.textContent = "";
   if (!tailscale || !tailscale.available) {
     el.textContent = "--";
