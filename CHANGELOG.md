@@ -4,6 +4,35 @@ Versions are plain numbers. What each one changes is written here, not in its na
 The full notes of a published release are on its
 [GitHub release page](https://github.com/vantuan5644/sysmon-agent/releases).
 
+## 0.2.10 (2026-11-29)
+
+The text under the four gauges lines up, nothing in it is cut off, and memory
+pressure reads the same on every system. Dashboard build v179 to v181.
+
+### Fixed
+
+- **Every reading under the gauges is shown in full, on rows that line up across the
+  four cards.** Each card now has the same rows under its gauge: the name, the model
+  line, the main reading and a second reading, one line each. The NET card had put
+  internet latency on the same line as the Wi-Fi or Ethernet name, which cut the
+  name off; latency now has its own line, with Tailscale below it. The GPU hotspot
+  and VRAM temperatures and the RAM pressure reading had wrapped onto extra lines,
+  which pushed the rows below them out of line with the other cards and could push
+  the chart out of its card on a phone; they now sit on the second reading's line.
+  The CPU card's busy-thread count moves from beside its bars to that line too.
+  Text shrinks to fit a narrow card instead of being cut off; only a name longer
+  than the card, such as a long Wi-Fi name, still ends in "…".
+- **Memory pressure reads the same on every system.** The RAM card used to show
+  "stall 0.4%" on Linux and "commit 63%" on Windows: two different measurements on
+  different scales, under different names, and the alerts named them differently
+  again. The card now shows "Pressure low", "Pressure high" or "Pressure critical"
+  on both, coloured when high or critical, and an alert reads "Memory pressure
+  critical", followed by the reading that set it off. Hover the line to see the
+  reading and its limits. On Linux that is the share of time tasks waited on memory
+  (high from 10% "some", critical from 10% "full"); on Windows, committed memory
+  against the commit limit (high from 80%, critical from 90%). The critical limits
+  are the ones the alerts already used.
+
 ## 0.2.9 (2026-11-25)
 
 Host alerts that reach you with no dashboard open, Docker containers, internet

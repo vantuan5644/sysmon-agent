@@ -1016,13 +1016,19 @@ body.host-remote .host-controls {
   background: var(--panel);
 }
 
+/* Every card has the same six rows: gauge, label, identity, detail, note and
+   the 24px chart. The text rows are one line each, so the four cards' rows
+   line up, and the gauge row takes whatever height is left over. The card is
+   an inline-size container so the text rows can shrink with it (cqw) instead
+   of wrapping or being cut off. */
 .metric-card {
   min-width: 0;
   padding: 8px 6px 6px;
   text-align: center;
   display: grid;
-  grid-template-rows: auto auto auto minmax(2.2rem, auto) 24px;
+  grid-template-rows: minmax(0, 1fr) auto auto auto auto 24px;
   row-gap: 2px;
+  container-type: inline-size;
 }
 
 .gauge {
@@ -1039,9 +1045,9 @@ body.host-remote .host-controls {
      ("23.9/24.0G", 6em), so 10cqw. */
   --value-fit: 26cqw;
   /* Everything in a 2x2 card except the gauge, plus half the grid gap; the
-     gauge gets what is left of its row. It follows the .card-detail size, which
-     reserves two lines. */
-  --card-stack: 128px;
+     gauge gets what is left of its row. It follows the text rows' sizes
+     (.card-id, .card-detail, .card-note), one line each. */
+  --card-stack: 123px;
   position: relative;
   container-type: inline-size;
   display: grid;
@@ -1068,7 +1074,7 @@ body.host-remote .host-controls {
 
 @media (min-width: 560px) {
   .gauge {
-    width: min(144px, 17vw, max(0px, calc(100cqh - 123px)));
+    width: min(144px, 17vw, max(0px, calc(100cqh - 118px)));
   }
 }
 
@@ -1145,7 +1151,9 @@ body.host-remote .host-controls {
    unavailable, keeping all four cards the same height. */
 .card-id {
   color: var(--muted);
-  font-size: 0.72rem;
+  /* 8cqw fits a 23-character name such as "NVIDIA GeForce RTX 4090" in the
+     card; a longer one (an SSID) still ends in an ellipsis. */
+  font-size: min(0.72rem, 8cqw);
   font-weight: 650;
   line-height: 1.15;
   /* Monospace spends a full cell on every space and narrow letter; tightening
@@ -1167,16 +1175,25 @@ body.host-remote .host-controls {
   vertical-align: -0.22em;
 }
 
+/* The card's main reading (CPU/GPU temperature and power, RAM swap, NET
+   latency): one bold line. The size is a design size per layout
+   (--detail-size) capped by the card's width, so it shrinks instead of
+   wrapping. Every glyph is 0.6em and each space 0.2em less (word-spacing):
+   9.4cqw fits the widest reading, the 19-character "150 ms · 12.5% loss"
+   with four spaces (10.6em). */
 .card-detail {
+  --detail-size: 1.02rem;
   color: var(--text);
-  font-size: 1.02rem;
+  font-size: min(var(--detail-size), 9.4cqw);
   font-weight: 700;
   line-height: 1.2;
   word-spacing: -0.2em;
-  /* Two lines, so a wrapped GPU hotspot reading keeps the trend rows aligned. */
-  min-height: 2.4em;
-  margin: 2px 0 3px;
-  overflow-wrap: anywhere;
+  height: 1.2em;
+  margin: 2px 0 0;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .card-detail.warn {
@@ -1187,26 +1204,59 @@ body.host-remote .host-controls {
   color: var(--bad);
 }
 
-/* Tailscale status pills in the NET card detail line: a single row of
-   colour-coded icons with no visible text, so the line never wraps. Each pill
-   carries its state via the icon colour (currentColor) and an aria-label. */
+/* The card's second reading (busy threads, GPU hotspot/VRAM, RAM pressure
+   level, Tailscale): one muted line under the detail row, empty when the host
+   has none, at a fixed height so every card keeps the row. 7.6cqw fits the
+   widest, the 24-character "Hotspot 85°C · VRAM 94°C". */
+.card-note {
+  color: var(--muted);
+  font-size: min(0.8rem, 7.6cqw);
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: -0.03em;
+  word-spacing: -0.2em;
+  height: 1.25em;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.card-note.busy {
+  color: var(--accent);
+}
+
+/* RAM card "Pressure high" / "Pressure critical". */
+.card-note.warn {
+  color: var(--warn);
+}
+
+.card-note.crit {
+  color: var(--bad);
+}
+
+/* Tailscale status pills in the NET card's note row: colour-coded icons with no
+   visible text, so the row never wraps. Each pill carries its state via the
+   icon colour (currentColor) and an aria-label. */
 /* Leading "Tailscale" label naming the connectivity icons that follow. */
 .ts-label {
   color: var(--muted);
-  font-size: 0.82rem;
-  font-weight: 650;
   margin-right: 0.5em;
 }
 
 .ts-pill {
   display: inline-flex;
   align-items: center;
+  vertical-align: -0.2em;
 }
 .ts-pill + .ts-pill {
   margin-left: 0.55em;
 }
+/* The icons follow the note's size, so they fit its line. */
 .ts-pill svg {
   display: block;
+  width: 1.1em;
+  height: 1.1em;
 }
 .ts-on {
   color: var(--good);
@@ -1246,11 +1296,11 @@ body.host-remote .host-controls {
   opacity: 0.56;
 }
 
-/* CPU per-core utilization grid: a "Busy Threads N/M" count above one thin bar
-   per logical core (bar height = that core's busy %). A glance shows whether load
-   sits on one core (single-threaded) or spreads across many (multi-threaded).
-   Bars at/above the busy threshold are highlighted. Hidden when unavailable
-   (the renderer leaves the element empty). */
+/* CPU per-core utilization grid: one thin bar per logical core (bar height =
+   that core's busy %), under the "Busy Threads N/M" count on the card's note
+   row. A glance shows whether load sits on one core (single-threaded) or
+   spreads across many (multi-threaded). Bars at/above the busy threshold are
+   highlighted. Empty when unavailable (the renderer leaves the element empty). */
 /* The CPU card's bottom row (per-core bars). It occupies the same slot the
    other cards give their trend sparkline -- pinned to the card bottom with a
    matching height -- so the four cards stay the same height even while the
@@ -1266,25 +1316,6 @@ body.host-remote .host-controls {
   font-size: 0.78rem;
   font-weight: 700;
   color: var(--muted);
-}
-
-#cpuDetail {
-  padding-bottom: 16px;
-}
-
-.core-grid-label {
-  position: absolute;
-  bottom: calc(100% + 3px);
-  left: 0;
-  width: 100%;
-  text-align: center;
-  flex: 0 0 auto;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.core-grid-label.busy {
-  color: var(--accent);
 }
 
 .core-grid-bars {
@@ -1579,40 +1610,6 @@ body.host-remote .host-controls {
 
 .docker-health.starting {
   color: var(--warn);
-}
-
-/* The NET card's identity line with internet latency (net_latency.go): the
-   uplink name gives way (ellipsis) so the latency stays readable. */
-.card-id.has-latency {
-  display: flex;
-  align-items: baseline;
-}
-
-.card-id.has-latency .icon {
-  flex: 0 0 auto;
-  align-self: center;
-}
-
-.net-uplink {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.net-latency {
-  flex: 0 0 auto;
-  /* pre keeps the leading space before the separator, which a flex item
-     would otherwise drop. */
-  white-space: pre;
-  font-variant-numeric: tabular-nums;
-}
-
-.net-latency.warn {
-  color: var(--warn);
-}
-
-.net-latency.crit {
-  color: var(--bad);
 }
 
 /* AI usage page (fourth pager page): provider quota rows plus local transcript
@@ -2190,7 +2187,7 @@ body.host-remote .host-controls {
   }
 
   .gauge {
-    --card-stack: 125px;
+    --card-stack: 122px;
   }
 
   .gauge-value {
@@ -2202,7 +2199,7 @@ body.host-remote .host-controls {
   }
 
   .card-detail {
-    font-size: 0.96rem;
+    --detail-size: 0.96rem;
   }
 
   .button,
@@ -2238,7 +2235,7 @@ body.host-remote .host-controls {
   }
 
   .card-detail {
-    font-size: 0.86rem;
+    --detail-size: 0.86rem;
   }
 
   .sparkline {
@@ -2339,10 +2336,10 @@ body.host-remote .host-controls {
     padding: 4px 6px;
   }
 
-  /* 114px is the card's text stack with this block's tighter padding; any
+  /* 110px is the card's text stack with this block's tighter padding; any
      slack here comes straight out of the gauge diameter. */
   .gauge {
-    width: min(21vw, 172px, max(0px, calc(100cqh - 114px)));
+    width: min(21vw, 172px, max(0px, calc(100cqh - 110px)));
     min-width: 0;
     margin-bottom: 0;
   }
@@ -2356,7 +2353,7 @@ body.host-remote .host-controls {
   }
 
   .card-detail {
-    font-size: 0.92rem;
+    --detail-size: 0.92rem;
   }
 
   .host-controls {

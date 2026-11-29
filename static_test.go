@@ -133,7 +133,7 @@ func TestServiceWorkerCachingPolicy(t *testing.T) {
 	}
 	sw := string(data)
 	for _, needle := range []string{
-		`const STATIC_CACHE = "sysmon-static-v179"`,
+		`const STATIC_CACHE = "sysmon-static-v181"`,
 		`const STATIC_ASSET_SET = new Set(STATIC_ASSETS);`,
 		`self.skipWaiting()`,
 		`self.clients.claim()`,
@@ -415,7 +415,7 @@ func TestDashboardStatusAndSettingsUseTimeouts(t *testing.T) {
 	for _, needle := range []string{
 		`const metricsTimeoutMS = 4500;`,
 		`const auxiliaryTimeoutMS = 5000;`,
-		`const dashboardBuild = "sysmon-static-v179";`,
+		`const dashboardBuild = "sysmon-static-v181";`,
 		`const clientCheckIntervalMS = 30000;`,
 		`const clientCheckStaleAfterMS = clientCheckIntervalMS * 3;`,
 		`const clientCheckDebounceMS = 500;`,
@@ -1236,7 +1236,7 @@ func TestLandscapeDeviceFillsViewportWithGauges(t *testing.T) {
 		`@media (orientation: landscape) and (max-height: 500px) {`,
 		`flex-direction: column;`,
 		`flex: 1 1 auto;`,
-		`width: min(21vw, 172px, max(0px, calc(100cqh - 114px)));`,
+		`width: min(21vw, 172px, max(0px, calc(100cqh - 110px)));`,
 		`min-width: 0;`,
 		`.host-controls {`,
 		`display: none;`,

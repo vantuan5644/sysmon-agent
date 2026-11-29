@@ -144,10 +144,10 @@ function writeFixture(root) {
       </div>
     </section>
     <section class="gauge-grid" aria-label="Primary metrics">
-      ${gaugeCard("CPU", 37, "37%", "var(--good)", "AMD Ryzen 9 7950X", "52°C · 88 W", coreGridMock())}
-      ${gaugeCard("GPU", 74, "74%", "var(--warn)", "NVIDIA GeForce RTX 4090", "61°C · 320 W", sparkline(74, "var(--warn)"))}
-      ${gaugeCard("RAM", 61, "61%", "var(--good)", "DDR5 · 6000 MT/s", "1.2 GB swap", sparkline(61, "var(--good)"))}
-      ${gaugeCard("NET", 30, "3.0M", "var(--accent)", "BiBi-Pro-Max", netDetailMock(), sparkline(30, "var(--accent)"))}
+      ${gaugeCard("CPU", 37, "37%", "var(--good)", "AMD Ryzen 9 7950X", "52°C · 88 W", `<div class="card-note busy">Busy Threads 4/16</div>`, coreGridMock())}
+      ${gaugeCard("GPU", 74, "74%", "var(--warn)", "NVIDIA GeForce RTX 4090", "61°C · 320 W", `<div class="card-note"><span class="gpu-hotspot-detail">Hotspot 75°C</span><span class="gpu-vram-detail"> · VRAM 70°C</span></div>`, sparkline(74, "var(--warn)"))}
+      ${gaugeCard("RAM", 61, "61%", "var(--good)", "DDR5 · 6000 MT/s", "1.2 GB swap", `<div class="card-note">Pressure low</div>`, sparkline(61, "var(--good)"))}
+      ${gaugeCard("NET", 30, "3.0M", "var(--accent)", "BiBi-Pro-Max", "12 ms", netNoteMock(), sparkline(30, "var(--accent)"))}
     </section>
     <section class="panel alerts-panel" role="button" tabindex="0" aria-label="Collapse alert details" aria-expanded="true" aria-live="polite">
       <div class="section-head">
@@ -255,7 +255,7 @@ function verifyStaticLayout(fixturePath) {
     `grid-column: 1 / -1;`,
     `@media (orientation: landscape) and (max-height: 500px)`,
     `flex: 1 1 auto;`,
-    `width: min(21vw, 172px, max(0px, calc(100cqh - 114px)));`,
+    `width: min(21vw, 172px, max(0px, calc(100cqh - 110px)));`,
     `flex-direction: row;`,
     `touch-action: manipulation;`,
     `overflow-wrap: anywhere;`,
@@ -359,7 +359,7 @@ function assertNarrowPhoneLayoutFits() {
   }
 }
 
-function gaugeCard(label, percent, value, color, identity, detail, bottom) {
+function gaugeCard(label, percent, value, color, identity, detail, note, bottom) {
   return `<article class="metric-card" role="button" tabindex="0" aria-label="${label}">
     <div class="gauge" style="--p:${percent}; --c:${color}">
       <div class="gauge-ring-inner" style="--inner-p:${percent}; --inner-c:${color}"></div>
@@ -368,12 +368,14 @@ function gaugeCard(label, percent, value, color, identity, detail, bottom) {
     <div class="metric-label">${label}</div>
     <div class="card-id">${identity}</div>
     <div class="card-detail">${detail}</div>
+    ${note}
     ${bottom}
   </article>`;
 }
 
-// coreGridMock mirrors the CPU card's per-core bottom row (renderCoreGrid): a
-// "busy N/M" count plus one bar per core, a couple highlighted as busy.
+// coreGridMock mirrors the CPU card's per-core bottom row (renderCoreGrid):
+// one bar per core, a couple highlighted as busy. The "Busy Threads N/M" count
+// is on the card's note row.
 function coreGridMock() {
   const bars = [];
   for (let index = 0; index < 16; index += 1) {
@@ -381,13 +383,13 @@ function coreGridMock() {
     const busyClass = value >= 80 ? " busy" : "";
     bars.push(`<span class="core-bar${busyClass}" style="--h:${Math.max(8, value)}%"></span>`);
   }
-  return `<div class="core-grid"><span class="core-grid-label busy">busy 4/16</span><span class="core-grid-bars">${bars.join("")}</span></div>`;
+  return `<div class="core-grid"><span class="core-grid-bars">${bars.join("")}</span></div>`;
 }
 
-// netDetailMock mirrors the NET card's detail line (renderNetDetail): the
+// netNoteMock mirrors the NET card's note row (renderTailscaleNote): the
 // leading "Tailscale" label followed by two coloured connectivity pills.
-function netDetailMock() {
-  return `<span class="ts-label">Tailscale</span><span class="ts-pill ts-on" role="img" aria-label="Tailscale online">&#9651;</span><span class="ts-pill ts-dim" role="img" aria-label="Exit node off">&#8690;</span>`;
+function netNoteMock() {
+  return `<div class="card-note"><span class="ts-label">Tailscale</span><span class="ts-pill ts-on" role="img" aria-label="Tailscale online">&#9651;</span><span class="ts-pill ts-dim" role="img" aria-label="Exit node off">&#8690;</span></div>`;
 }
 
 function sparkline(percent, color) {
