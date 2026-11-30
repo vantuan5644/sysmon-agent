@@ -210,7 +210,7 @@ window.addEventListener("load", function () {
 
   // The widest string each gauge center can show (CPU, GPU, RAM, NET order).
   var gaugeSamples = ["100%", "100%", "100%", "99.9"];
-  var gaugeSubSamples = ["4.7/5.5GHz", "23.9/24.0G", "1000/1024G", '<span class="net-rate-unit">\u2191</span>99.9<span class="net-rate-unit">MB/s</span>'];
+  var gaugeSubSamples = ["4.7/5.5GHz", "23.9/24.0G", "1000/1024G", "\u219199.9MB/s"];
   Array.from(document.querySelectorAll(".gauge")).forEach(function (gauge, index) {
     gauge.querySelector(".gauge-value").innerHTML = gaugeSamples[index];
     gauge.querySelector(".gauge-sub:not(#netUnit)").innerHTML = gaugeSubSamples[index];
@@ -231,7 +231,7 @@ window.addEventListener("load", function () {
   gpuNote.innerHTML = '<span class="gpu-hotspot-detail">Hotspot 85\u00b0C</span><span class="gpu-vram-detail"> \u00b7 VRAM 94\u00b0C</span>';
   document.getElementById("memDetail").textContent = "12.3 GB swap";
   document.getElementById("memNote").textContent = "Pressure critical";
-  document.getElementById("netDetail").innerHTML = '<span class="net-latency">Ping 1999ms \u00b7 99.9% loss</span>';
+  document.getElementById("netDetail").innerHTML = '<span class="net-latency net-latency-loss">Ping 1999ms \u00b7 99.9% loss</span>';
   var tsPill = '<span class="ts-pill ts-on" role="img"><svg viewBox="0 0 24 24" width="14" height="14"><circle cx="12" cy="12" r="8" fill="currentColor"></circle></svg></span>';
   document.getElementById("netNote").innerHTML = '<span class="ts-label">Tailscale</span>' + tsPill + tsPill;
   var trends = ["gpuTrend", "memTrend", "netTrend"].map(function (id) {

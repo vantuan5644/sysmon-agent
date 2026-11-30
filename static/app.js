@@ -187,7 +187,7 @@ const state = {
 
 const refreshOptionsMS = [250, 500, 1000, 2000];
 const panelOptions = ["all", "performance", "storage", "network", "sensors", "gpu"];
-const dashboardBuild = "sysmon-static-v186";
+const dashboardBuild = "sysmon-static-v187";
 const netRingReferenceBytesPerSecond = 125000000;
 const netRingWarnPercent = 90;
 // clockRingReferenceMHz is the fallback ceiling for the CPU inner ring when the
@@ -2941,16 +2941,7 @@ function setNetGauge(net) {
   unit.hidden = false;
   if (value.textContent !== download.number) value.textContent = download.number;
   const uploadText = `↑${uploadRate.number}${uploadRate.unit}/s`;
-  if (upload.textContent !== uploadText) {
-    const direction = document.createElement("span");
-    direction.className = "net-rate-unit";
-    direction.textContent = "↑";
-    const uploadUnit = document.createElement("span");
-    uploadUnit.className = "net-rate-unit";
-    uploadUnit.textContent = `${uploadRate.unit}/s`;
-    upload.textContent = "";
-    upload.append(direction, uploadRate.number, uploadUnit);
-  }
+  if (upload.textContent !== uploadText) upload.textContent = uploadText;
 }
 
 // setInnerRing drives the inner conic ring of a double gauge. Pass a ring with
@@ -5431,7 +5422,9 @@ function renderNetName(uplink) {
 // prober's newest connect time (net_latency.go), coloured warn/crit, with the
 // 5-minute window in its tooltip. Before the first probe, and with the prober
 // off, the row reads "--" like any other missing reading. The row is an
-// aria-live region, so an unchanged reading leaves the DOM alone.
+// aria-live region, so an unchanged reading leaves the DOM alone. Only a
+// reading with packet loss appended is too wide for the shared detail size,
+// so only that one takes the smaller cap (net-latency-loss).
 function renderNetLatency(latency) {
   const el = $("netDetail");
   if (!el) { return; }
@@ -5443,7 +5436,7 @@ function renderNetLatency(latency) {
   if (lat.level) { el.classList.add(lat.level); }
   el.title = lat.title;
   const reading = document.createElement("span");
-  reading.className = "net-latency";
+  reading.className = lat.loss ? "net-latency net-latency-loss" : "net-latency";
   reading.textContent = lat.text;
   el.textContent = "";
   el.append(reading);
@@ -5463,7 +5456,8 @@ function latencyDisplay(latency) {
   const loss = numberMetric(latency.loss_percent);
   const lossValue = loss.available ? loss.value : 0;
   let text = last.available ? `Ping ${formatLatencyMS(last.value)}ms` : "Ping · no reply";
-  if (last.available && lossValue > 0) {
+  const showsLoss = last.available && lossValue > 0;
+  if (showsLoss) {
     text += ` \u00b7 ${formatLossPercent(lossValue)}% loss`;
   }
   let level = "";
@@ -5480,7 +5474,7 @@ function latencyDisplay(latency) {
   }
   const probes = Number(latency.probes) || 0;
   lines.push(`Loss ${formatLossPercent(lossValue)}% of ${probes} probe${probes === 1 ? "" : "s"}`);
-  return { text, level, title: lines.join("\n") };
+  return { text, level, title: lines.join("\n"), loss: showsLoss };
 }
 
 function formatLatencyMS(value) {

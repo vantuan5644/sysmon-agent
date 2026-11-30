@@ -4,6 +4,17 @@ Versions are plain numbers. What each one changes is written here, not in its na
 The full notes of a published release are on its
 [GitHub release page](https://github.com/vantuan5644/sysmon-agent/releases).
 
+## 0.2.14 (2026-11-30)
+
+- **Even text on the Live cards.** The NET gauge's download unit and upload
+  rate are now the same size as the second line of the CPU, GPU and RAM
+  gauges, on every screen size, and the ping reading is the same size as the
+  other cards' readings. Only a ping with packet loss appended is set smaller,
+  so that it still fits on one line.
+- **A tidier update notice.** It sits centred above the page links, its text
+  uses the dashboard's own size and weight, and a one-line message lines up
+  with the Update and dismiss buttons.
+
 ## 0.2.13 (2026-11-30)
 
 - **Gemini on more Windows installs.** A service started with only the Claude
