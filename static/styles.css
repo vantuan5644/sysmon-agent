@@ -235,6 +235,8 @@ h2 {
 .control-row {
   display: flex;
   gap: 6px;
+  /* Mic and Camera choose their text layout from the row's width. */
+  container-type: inline-size;
 }
 
 .top-actions {
@@ -1668,18 +1670,36 @@ body.host-remote .host-controls {
   color: var(--warn);
 }
 
-/* AI usage page: provider quota rows plus local transcript
-   token history. Provider sections stack on a phone and share the row in a wide
-   viewport so the page stays useful in both portrait and StandBy landscape. */
+/* AI usage page: one column per provider side by side at every width, then one
+   stacked seven-day token chart for all of them. On the landscape kiosk the
+   columns go left and the chart right.
+
+   Provider colours are identity (categorical), held apart from the status
+   colours the quota bars and percentages use. They are the first three slots
+   of the dataviz reference palette's dark column, which pass its colour-vision
+   checks as a set, all pairs, on both the panel (#111820) and dim (#080d12)
+   surfaces. Every swatch sits beside the provider's name, so colour is never
+   the only way to tell them apart. */
 .quota-panel {
+  --usage-claude: #d95926;
+  --usage-codex: #199e70;
+  --usage-gemini: #3987e5;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+}
+
+.usage-layout {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
 }
 
 .usage-providers {
   display: grid;
-  gap: 12px;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 6px;
+  min-width: 0;
 }
 
 .usage-provider {
@@ -1687,7 +1707,7 @@ body.host-remote .host-controls {
   flex-direction: column;
   gap: 6px;
   min-width: 0;
-  padding: 9px;
+  padding: 8px 7px 7px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: color-mix(in srgb, var(--panel-strong) 62%, transparent);
@@ -1697,42 +1717,97 @@ body.host-remote .host-controls {
   display: none;
 }
 
-.usage-provider-head,
-.token-chart-head {
+.usage-provider-name {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 0.78rem;
+  white-space: nowrap;
 }
 
-.usage-provider-head h3 {
+.usage-swatch {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--swatch, var(--muted));
+}
+
+.usage-swatch-claude,
+.token-seg-claude {
+  --swatch: var(--usage-claude);
+}
+
+.usage-swatch-codex,
+.token-seg-codex {
+  --swatch: var(--usage-codex);
+}
+
+.usage-swatch-gemini,
+.token-seg-gemini {
+  --swatch: var(--usage-gemini);
+}
+
+/* The fullest window, large, with its short name beside it. */
+.usage-peak {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 5px;
+  min-width: 0;
   margin: 0;
-  font-size: 0.94rem;
+}
+
+.usage-peak-value {
+  font-size: 1.5rem;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+
+.usage-peak-label {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.66rem;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* margin-bottom: auto pushes the reset and age lines to the bottom, so they
+   line up across columns of different heights. */
+.usage-windows {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  margin-bottom: auto;
 }
 
 .quota-row {
-  padding: 7px 4px;
-  border-bottom: 1px solid var(--line);
-}
-
-.quota-row:last-child {
-  border-bottom: 0;
+  min-width: 0;
 }
 
 .quota-row-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
+  gap: 4px;
+  font-size: 0.68rem;
 }
 
 .quota-label {
   min-width: 0;
   overflow: hidden;
+  color: var(--muted);
+  font-weight: 700;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 700;
-  font-size: 0.88rem;
 }
 
 .quota-pct {
@@ -1742,10 +1817,10 @@ body.host-remote .host-controls {
 }
 
 .quota-bar {
-  height: 6px;
-  margin: 5px 0 4px;
-  border-radius: 3px;
-  background: var(--panel-strong);
+  height: 4px;
+  margin-top: 3px;
+  border-radius: 2px;
+  background: var(--line);
   overflow: hidden;
 }
 
@@ -1754,17 +1829,16 @@ body.host-remote .host-controls {
   height: 100%;
   width: var(--w, 0%);
   background: var(--c, var(--accent));
-  border-radius: 3px;
+  border-radius: 2px;
 }
 
 .quota-note {
-  font-size: 0.74rem;
+  margin-top: 2px;
   color: var(--muted);
+  font-size: 0.64rem;
 }
 
-/* Pace forecast beside the reset countdown (quotaPace in app.js). Calm and
-   on-pace stay muted like the rest of the line; only a forecast that the
-   window fills before it resets, or a full window, takes a colour. */
+/* Only an amber or red pace forecast is printed (quotaPace in app.js). */
 .quota-pace-warn {
   color: var(--warn);
   font-weight: 600;
@@ -1775,86 +1849,182 @@ body.host-remote .host-controls {
   font-weight: 600;
 }
 
-/* Empty state for a configured host with no rows yet. Deliberately sets no
+/* Empty state for a configured provider with no rows yet. Deliberately sets no
    `display`, so the UA `[hidden] { display: none }` rule is enough and this
    class stays outside TestHiddenElementsAreActuallyHidden's override
    requirement. */
 .quota-empty {
   margin: 0;
-  padding: 14px 4px;
-  text-align: center;
-  font-size: 0.82rem;
+  font-size: 0.68rem;
 }
 
+.usage-reset,
 .quota-footer {
-  font-size: 0.74rem;
+  margin: 0;
+  font-size: 0.64rem;
+  line-height: 1.3;
 }
 
-.token-chart-block {
-  margin-top: 3px;
-  padding-top: 7px;
-  border-top: 1px solid var(--line);
+.usage-history {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+.usage-history[hidden] {
+  display: none;
 }
 
 .token-chart-head {
-  margin-bottom: 5px;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
   font-size: 0.74rem;
-  font-weight: 700;
 }
 
+.token-chart-head h3 {
+  margin: 0;
+  font-size: 0.78rem;
+}
+
+.token-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+  color: var(--muted);
+  font-size: 0.7rem;
+}
+
+.token-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.token-legend-item[hidden] {
+  display: none;
+}
+
+.token-legend-item b,
+.token-day-detail strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Seven columns on one scale. Each day is a button (the whole slot is the tap
+   target); its bar is capped at 24px wide and grows from a hairline baseline,
+   provider segments stacked bottom to top in legend order with a 2px gap of
+   panel between them and a rounded top on the highest. */
 .token-chart {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  align-items: end;
-  gap: 5px;
-  height: 112px;
+  gap: 3px;
+  height: 120px;
 }
 
 .token-day {
   display: grid;
-  grid-template-rows: 18px 1fr 17px;
-  align-items: end;
-  gap: 2px;
+  grid-template-rows: 14px minmax(0, 1fr) 14px;
+  gap: 3px;
   min-width: 0;
-  height: 100%;
-  text-align: center;
+  margin: 0;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.token-day[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+
+.token-day:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .token-day-value,
 .token-day-label {
   overflow: hidden;
   color: var(--muted);
-  font-size: 0.62rem;
+  font-size: 0.6rem;
   font-variant-numeric: tabular-nums;
+  line-height: 14px;
+  text-align: center;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.token-day[aria-pressed="true"] .token-day-value,
+.token-day[aria-pressed="true"] .token-day-label {
+  color: var(--text);
+  font-weight: 700;
+}
+
 .token-day-track {
-  position: relative;
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  width: 100%;
-  height: 100%;
-  min-height: 55px;
-  border-radius: 4px 4px 2px 2px;
-  background: var(--panel-strong);
-  overflow: hidden;
+  min-height: 0;
+  border-bottom: 1px solid var(--line);
 }
 
-.token-day-bar {
-  display: block;
-  width: 100%;
+.token-stack {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 2px;
+  width: min(24px, 70%);
   height: var(--h, 0%);
-  min-height: var(--min-h, 0);
-  border-radius: 4px 4px 2px 2px;
-  background: linear-gradient(180deg, var(--accent), color-mix(in srgb, var(--accent) 55%, var(--good)));
 }
 
-@media (min-width: 720px) {
-  .usage-providers {
-    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+.token-seg {
+  flex: var(--share, 1) 1 0px;
+  min-height: 2px;
+  background: var(--swatch);
+}
+
+.token-seg:last-child {
+  border-radius: 4px 4px 0 0;
+}
+
+/* Today is still filling up: its segments are hatched. */
+.token-day-today .token-seg {
+  background-image: repeating-linear-gradient(
+    135deg,
+    transparent 0 3px,
+    color-mix(in srgb, var(--panel) 60%, transparent) 3px 5px
+  );
+}
+
+.token-day-detail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 12px;
+  min-height: 1.3em;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.7rem;
+}
+
+.token-detail-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+@media (min-width: 1100px), (orientation: landscape) and (max-height: 500px) and (min-width: 640px) {
+  .usage-layout {
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
     align-items: start;
   }
 }
@@ -2588,14 +2758,44 @@ body.host-remote .host-controls {
   background: var(--control-surface);
 }
 .control-btn.device-on { border-color: var(--device-on); }
+/* Mic and Camera keep the other buttons' two rows: the icon, then one line of
+   text. On a phone that line is the state ("ON · IDLE"), since the icon already
+   names the device and the button's aria-label says the rest; a third stacked
+   line was what made these two buttons cramped. Once the row is wide enough
+   (a container query on .control-row, which every button shares) the name
+   joins the same line: "MIC ON · IDLE". The landscape block below puts all
+   three on one row. The summary takes the label's type so the row reads as
+   one set. */
+.control-btn:has(.control-summary) {
+  display: grid;
+  grid-template-columns: minmax(0, auto);
+  grid-template-areas: "glyph" "summary";
+  justify-content: center;
+  justify-items: center;
+  align-content: center;
+  gap: 1px 5px;
+}
+.control-btn:has(.control-summary) .control-glyph { grid-area: glyph; }
+.control-btn:has(.control-summary) .control-label { display: none; }
+.control-btn:has(.control-summary) .control-summary { grid-area: summary; min-width: 0; }
+@container (min-width: 540px) {
+  .control-btn:has(.control-summary) {
+    grid-template-columns: auto minmax(0, auto);
+    grid-template-areas: "glyph glyph" "label summary";
+  }
+  .control-btn:has(.control-summary) .control-label { display: flex; grid-area: label; }
+}
 .control-summary {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 3px;
+  gap: 2px;
   max-width: 100%;
-  font-size: 0.625rem;
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
   line-height: 11px;
+  text-transform: uppercase;
   white-space: nowrap;
 }
 .control-device-state { color: var(--text); font-weight: 700; }
@@ -2638,16 +2838,10 @@ body.host-remote .host-controls {
   }
 
   .control-btn:has(.control-summary) {
-    display: grid;
-    grid-template-columns: auto minmax(0, max-content);
-    grid-template-rows: repeat(2, auto);
+    grid-template-columns: auto auto minmax(0, auto);
+    grid-template-areas: "glyph label summary";
     gap: 0 5px;
-    align-content: center;
-    justify-items: center;
-  }
-
-  .control-btn:has(.control-summary) .control-glyph {
-    grid-row: 1 / 3;
+    align-items: center;
   }
 
   .activity-active .mic-live-bars,

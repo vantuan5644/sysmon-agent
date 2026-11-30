@@ -145,58 +145,63 @@ window.addEventListener("load", function () {
     alertsChip.hidden = false;
   }
   // The AI usage page is conditional and each provider is conditional within it. Un-hide
-  // both providers and populate quota rows plus seven-day charts so this probes
-  // the real worst-case AI usage layout.
+  // all three columns and the shared chart, and fill them with the longest text each
+  // part can show, so this checks the real worst-case AI usage layout.
   var quotaPage = document.getElementById("quotaPage");
   if (quotaPage) {
     quotaPage.hidden = false;
-    var claudeUsage = document.getElementById("claudeUsage");
-    var codexUsage = document.getElementById("codexUsage");
-    var geminiUsage = document.getElementById("geminiUsage");
-    claudeUsage.hidden = false;
-    codexUsage.hidden = false;
-    geminiUsage.hidden = false;
-    var quotaList = document.getElementById("quotaList");
-    for (var q = 0; q < 4; q++) {
-      var quotaRow = document.createElement("div");
-      quotaRow.className = "quota-row";
-      quotaRow.innerHTML =
-        '<div class="quota-row-head"><span class="quota-label">Weekly (model ' + q + ')</span>' +
-        '<span class="quota-pct">' + (q * 20) + '%</span></div>' +
-        '<div class="quota-bar"><span class="quota-bar-fill"></span></div>' +
-        '<div class="quota-note">resets in 3d</div>';
-      quotaList.appendChild(quotaRow);
+    document.getElementById("aiUsageSummary").textContent = "999.9M today";
+    var providers = [
+      { key: "claude", list: "quotaList", footer: "quotaFooter", rows: ["5h", "7d", "7d Fable", "credits"] },
+      { key: "codex", list: "codexQuotaList", footer: "codexQuotaFooter", rows: ["5h", "7d"] },
+      { key: "gemini", list: "geminiQuotaList", footer: "geminiQuotaFooter", rows: ["24h Flash Lite", "Pro", "Flash"] },
+    ];
+    providers.forEach(function (provider) {
+      document.getElementById(provider.key + "Usage").hidden = false;
+      document.getElementById(provider.key + "UsagePeak").textContent = "100%";
+      document.getElementById(provider.key + "UsagePeakLabel").textContent = provider.rows[provider.rows.length - 1];
+      var reset = document.getElementById(provider.key + "UsageReset");
+      reset.hidden = false;
+      reset.textContent = provider.rows[0] + " resets in 23h59m";
+      document.getElementById(provider.footer).textContent = "sessions \u00b7 59m ago \u00b7 stale \u00b7 quota as of 2h ago";
+      var list = document.getElementById(provider.list);
+      provider.rows.forEach(function (label, index) {
+        var row = document.createElement("div");
+        row.className = "quota-row";
+        row.innerHTML =
+          '<div class="quota-row-head"><span class="quota-label">' + label + "</span>" +
+          '<span class="quota-pct">100%</span></div>' +
+          '<div class="quota-bar"><span class="quota-bar-fill"></span></div>' +
+          (index === 0 ? '<div class="quota-note quota-pace quota-pace-bad">limit reached</div>' : "");
+        list.appendChild(row);
+      });
+      var legend = document.getElementById(provider.key + "TokenLegend");
+      legend.hidden = false;
+      document.getElementById(provider.key + "TokenTotal").textContent = "999.9M";
+    });
+    document.getElementById("tokenHistory").hidden = false;
+    document.getElementById("tokenHistoryTotal").textContent = "999.9M total";
+    var chart = document.getElementById("tokenChart");
+    for (var d = 0; d < 7; d++) {
+      var day = document.createElement("button");
+      day.type = "button";
+      day.className = d === 6 ? "token-day token-day-today" : "token-day";
+      day.setAttribute("aria-pressed", d === 6 ? "true" : "false");
+      day.innerHTML =
+        '<span class="token-day-value">999.9M</span>' +
+        '<span class="token-day-track"><span class="token-stack" style="--h: ' + (40 + d * 10) + '%">' +
+        '<span class="token-seg token-seg-claude" style="--share: 0.5"></span>' +
+        '<span class="token-seg token-seg-codex" style="--share: 0.3"></span>' +
+        '<span class="token-seg token-seg-gemini" style="--share: 0.2"></span>' +
+        "</span></span>" +
+        '<span class="token-day-label">' + (d === 6 ? "today" : "12/3" + d) + "</span>";
+      chart.appendChild(day);
     }
-    var codexList = document.getElementById("codexQuotaList");
-    var codexRow = document.createElement("div");
-    codexRow.className = "quota-row";
-    codexRow.innerHTML =
-      '<div class="quota-row-head"><span class="quota-label">Weekly</span>' +
-      '<span class="quota-pct">18%</span></div>' +
-      '<div class="quota-bar"><span class="quota-bar-fill"></span></div>' +
-      '<div class="quota-note">resets in 6d</div>';
-    codexList.appendChild(codexRow);
-    var geminiList = document.getElementById("geminiQuotaList");
-    var geminiRow = document.createElement("div");
-    geminiRow.className = "quota-row";
-    geminiRow.innerHTML =
-      '<div class="quota-row-head"><span class="quota-label">Pro</span>' +
-      '<span class="quota-pct">25%</span></div>' +
-      '<div class="quota-bar"><span class="quota-bar-fill"></span></div>' +
-      '<div class="quota-note">resets in 12h</div>';
-    geminiList.appendChild(geminiRow);
-    for (var chartId of ["claudeTokenChart", "codexTokenChart", "geminiTokenChart"]) {
-      var chart = document.getElementById(chartId);
-      for (var d = 0; d < 7; d++) {
-        var day = document.createElement("div");
-        day.className = "token-day";
-        day.innerHTML =
-          '<span class="token-day-value">' + (d + 1) + '.2M</span>' +
-          '<span class="token-day-track"><span class="token-day-bar"></span></span>' +
-          '<span class="token-day-label">Mon</span>';
-        chart.appendChild(day);
-      }
-    }
+    document.getElementById("tokenDayDetail").innerHTML =
+      "<strong>Today so far \u00b7 999.9M</strong>" +
+      ["claude", "codex", "gemini"].map(function (key) {
+        return ' <span class="token-detail-item"><span class="usage-swatch usage-swatch-' + key + '"></span>' + key + " 333.3M</span>";
+      }).join("");
   }
   var quotaDot = document.getElementById("quotaPageButton");
   if (quotaDot) {
@@ -313,12 +318,17 @@ window.addEventListener("load", function () {
     pagerTop: pager.getBoundingClientRect().top,
     controls: Array.from(controls.querySelectorAll(".control-btn")).map(function (button) {
       var rect = button.getBoundingClientRect();
+      // Mic and Camera hide their name on a narrow row and show the state line
+      // in its place, so the text that must fit is whichever line is shown.
       var label = button.querySelector(".control-label");
+      if (label.getClientRects().length === 0) label = button.querySelector(".control-summary");
       var labelRect = label.getBoundingClientRect();
       var textRange = document.createRange();
       textRange.selectNodeContents(label);
       var textRect = textRange.getBoundingClientRect();
-      var parts = Array.from(button.children, function (part) { return part.getBoundingClientRect(); });
+      var parts = Array.from(button.children).filter(function (part) {
+        return part.getClientRects().length > 0;
+      }).map(function (part) { return part.getBoundingClientRect(); });
       var groupLeft = Math.min(...parts.map(function (part) { return part.left; }));
       var groupRight = Math.max(...parts.map(function (part) { return part.right; }));
       var indicator = button.querySelector(".mic-live-bars, .camera-live-dot");
@@ -439,7 +449,7 @@ window.addEventListener("load", function () {
   report.pageLinks = Array.from(nav.querySelectorAll("button"), function (button) {
     return { page: button.getAttribute("aria-controls"), width: button.offsetWidth, height: button.offsetHeight };
   });
-  report.detailPages = ["historyPanel", "storagePanel", "pairingPanel"].map(function (id) {
+  report.detailPages = ["historyPanel", "gpuEnginesPanel", "storagePanel", "pairingPanel"].map(function (id) {
     return document.getElementById(id).closest(".page").id;
   });
   var node = document.createElement("div");
@@ -654,10 +664,10 @@ function assertPagerInvariants(m) {
     );
   }
 
-  const expectedPages = "livePage,historyPage,storagePage,devicesPage,statusPage,appsPage,quotaPage";
+  const expectedPages = "livePage,historyPage,storagePage,statusPage,appsPage,quotaPage";
   if (m.pages.map((page) => page.id).join(",") !== expectedPages ||
       m.pageLinks.map((link) => link.page).join(",") !== expectedPages ||
-      m.detailPages.join(",") !== "historyPage,storagePage,devicesPage" ||
+      m.detailPages.join(",") !== "historyPage,historyPage,storagePage,statusPage" ||
       m.pageLinks.some((link) => link.width < 44 || link.height < 24)) {
     throw new Error("Dashboard page order, detail panels, or navigation targets are incorrect: " + detail);
   }

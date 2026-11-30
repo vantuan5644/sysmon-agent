@@ -463,7 +463,7 @@ func normalizeGeminiResetTime(raw string) string {
 	if raw == "" {
 		return ""
 	}
-	if parsed, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+	if parsed, err := time.Parse(time.RFC3339Nano, raw); err == nil && parsed.Unix() > 0 {
 		return parsed.UTC().Format(time.RFC3339)
 	}
 	return ""

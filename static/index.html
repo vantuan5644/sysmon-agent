@@ -185,6 +185,13 @@
           <div id="historyList" class="history-list"></div>
         </section>
         <p class="panel page-placeholder">No history samples yet.</p>
+        <section id="gpuEnginesPanel" class="panel gpu-engines-panel" role="region" aria-label="GPU engines" hidden>
+          <div class="section-head">
+            <h2>GPU engines</h2>
+            <span id="gpuEnginesSummary" class="muted">--</span>
+          </div>
+          <div id="gpuEnginesList" class="engine-list"></div>
+        </section>
       </section>
       <section class="page" id="storagePage" aria-label="Storage">
         <section id="storagePanel" class="panel storage-panel" role="region" aria-label="Storage devices" aria-live="polite" hidden>
@@ -196,25 +203,6 @@
         </section>
         <p class="panel page-placeholder">No storage data available for this host.</p>
       </section>
-      <section class="page" id="devicesPage" aria-label="Connected devices">
-        <section id="pairingPanel" class="panel pairing-panel" role="region" aria-labelledby="pairingTitle" hidden>
-          <div class="section-head">
-            <h2 id="pairingTitle">Paired devices</h2>
-            <span id="pairingSummary" class="muted">--</span>
-          </div>
-          <div id="pairedList" class="paired-list"></div>
-          <div id="pairingWindowBox" class="pairing-window" aria-live="polite" hidden>
-            <span class="pairing-window-label">PIN for a new device</span>
-            <span id="pairingWindowPin" class="pairing-window-pin">--</span>
-            <div id="pairingWindowQr" class="pairing-window-qr" hidden></div>
-            <span id="pairingWindowNote" class="pairing-window-note">--</span>
-          </div>
-          <p id="pairingPanelError" class="pairing-panel-error" role="alert" hidden></p>
-          <p id="pairingAppHint" class="pairing-app-hint" hidden>--</p>
-          <button id="pairAnotherBtn" class="pair-another" type="button">Pair another device</button>
-        </section>
-        <p class="panel page-placeholder">Manage paired devices from the host dashboard when pairing is enabled.</p>
-      </section>
       <section class="page" id="statusPage" aria-label="Status">
         <section id="alertsPanel" class="panel alerts-panel" role="button" tabindex="0" aria-label="Alert details" aria-expanded="false" aria-live="polite" hidden>
           <div class="section-head">
@@ -222,13 +210,6 @@
             <span id="alertsSummary" class="muted">--</span>
           </div>
           <div id="alertsList" class="rows"></div>
-        </section>
-        <section id="gpuEnginesPanel" class="panel gpu-engines-panel" role="region" aria-label="GPU engines" hidden>
-          <div class="section-head">
-            <h2>GPU engines</h2>
-            <span id="gpuEnginesSummary" class="muted">--</span>
-          </div>
-          <div id="gpuEnginesList" class="engine-list"></div>
         </section>
         <section id="dockerPanel" class="panel docker-panel" role="region" aria-label="Docker containers" hidden>
           <div class="section-head">
@@ -261,6 +242,22 @@
             <button id="notifyTestBtn" class="notify-button" type="button" hidden>Send test</button>
           </div>
         </section>
+        <section id="pairingPanel" class="panel pairing-panel" role="region" aria-labelledby="pairingTitle" hidden>
+          <div class="section-head">
+            <h2 id="pairingTitle">Paired devices</h2>
+            <span id="pairingSummary" class="muted">--</span>
+          </div>
+          <div id="pairedList" class="paired-list"></div>
+          <div id="pairingWindowBox" class="pairing-window" aria-live="polite" hidden>
+            <span class="pairing-window-label">PIN for a new device</span>
+            <span id="pairingWindowPin" class="pairing-window-pin">--</span>
+            <div id="pairingWindowQr" class="pairing-window-qr" hidden></div>
+            <span id="pairingWindowNote" class="pairing-window-note">--</span>
+          </div>
+          <p id="pairingPanelError" class="pairing-panel-error" role="alert" hidden></p>
+          <p id="pairingAppHint" class="pairing-app-hint" hidden>--</p>
+          <button id="pairAnotherBtn" class="pair-another" type="button">Pair another device</button>
+        </section>
       </section>
       <section class="page" id="appsPage" aria-label="App details">
         <section id="processesPanel" class="panel processes-panel">
@@ -289,55 +286,46 @@
             <h2>AI usage</h2>
             <span id="aiUsageSummary" class="muted">--</span>
           </div>
+          <div class="usage-layout">
           <div class="usage-providers">
-            <section id="claudeUsage" class="usage-provider" aria-label="Claude usage" hidden>
-              <div class="usage-provider-head">
-                <h3>Claude</h3>
-                <span id="quotaSummary" class="muted">--</span>
-              </div>
-              <div id="quotaList" class="rows"></div>
-              <p id="quotaEmpty" class="quota-empty muted" aria-live="polite" hidden>No quota data yet -- run a Claude Code session</p>
-              <div id="quotaFooter" class="quota-footer muted">--</div>
-              <div class="token-chart-block">
-                <div class="token-chart-head">
-                  <span>Tokens · 7 days</span>
-                  <span id="claudeTokenTotal" class="muted">--</span>
-                </div>
-                <div id="claudeTokenChart" class="token-chart" role="group" aria-label="Claude token usage for the last seven days"></div>
-              </div>
+            <section id="claudeUsage" class="usage-provider" aria-labelledby="claudeUsageTitle" hidden>
+              <h3 id="claudeUsageTitle" class="usage-provider-name"><span class="usage-swatch usage-swatch-claude" aria-hidden="true"></span>Claude</h3>
+              <p class="usage-peak"><span id="claudeUsagePeak" class="usage-peak-value">--</span><span id="claudeUsagePeakLabel" class="usage-peak-label"></span></p>
+              <div id="quotaList" class="usage-windows"></div>
+              <p id="quotaEmpty" class="quota-empty muted" aria-live="polite" hidden>No quota data yet</p>
+              <p id="claudeUsageReset" class="usage-reset muted" hidden></p>
+              <p id="quotaFooter" class="quota-footer muted">--</p>
             </section>
-            <section id="codexUsage" class="usage-provider" aria-label="Codex usage" hidden>
-              <div class="usage-provider-head">
-                <h3>Codex</h3>
-                <span id="codexQuotaSummary" class="muted">--</span>
-              </div>
-              <div id="codexQuotaList" class="rows"></div>
+            <section id="codexUsage" class="usage-provider" aria-labelledby="codexUsageTitle" hidden>
+              <h3 id="codexUsageTitle" class="usage-provider-name"><span class="usage-swatch usage-swatch-codex" aria-hidden="true"></span>Codex</h3>
+              <p class="usage-peak"><span id="codexUsagePeak" class="usage-peak-value">--</span><span id="codexUsagePeakLabel" class="usage-peak-label"></span></p>
+              <div id="codexQuotaList" class="usage-windows"></div>
               <p id="codexQuotaEmpty" class="quota-empty muted" aria-live="polite" hidden>No quota window reported</p>
-              <div id="codexQuotaFooter" class="quota-footer muted">--</div>
-              <div class="token-chart-block">
-                <div class="token-chart-head">
-                  <span>Tokens · 7 days</span>
-                  <span id="codexTokenTotal" class="muted">--</span>
-                </div>
-                <div id="codexTokenChart" class="token-chart" role="group" aria-label="Codex token usage for the last seven days"></div>
-              </div>
+              <p id="codexUsageReset" class="usage-reset muted" hidden></p>
+              <p id="codexQuotaFooter" class="quota-footer muted">--</p>
             </section>
-            <section id="geminiUsage" class="usage-provider" aria-label="Gemini usage" hidden>
-              <div class="usage-provider-head">
-                <h3>Gemini</h3>
-                <span id="geminiQuotaSummary" class="muted">--</span>
-              </div>
-              <div id="geminiQuotaList" class="rows"></div>
+            <section id="geminiUsage" class="usage-provider" aria-labelledby="geminiUsageTitle" hidden>
+              <h3 id="geminiUsageTitle" class="usage-provider-name"><span class="usage-swatch usage-swatch-gemini" aria-hidden="true"></span>Gemini</h3>
+              <p class="usage-peak"><span id="geminiUsagePeak" class="usage-peak-value">--</span><span id="geminiUsagePeakLabel" class="usage-peak-label"></span></p>
+              <div id="geminiQuotaList" class="usage-windows"></div>
               <p id="geminiQuotaEmpty" class="quota-empty muted" aria-live="polite" hidden>No quota window reported</p>
-              <div id="geminiQuotaFooter" class="quota-footer muted">--</div>
-              <div class="token-chart-block">
-                <div class="token-chart-head">
-                  <span>Tokens · 7 days</span>
-                  <span id="geminiTokenTotal" class="muted">--</span>
-                </div>
-                <div id="geminiTokenChart" class="token-chart" role="group" aria-label="Gemini token usage for the last seven days"></div>
-              </div>
+              <p id="geminiUsageReset" class="usage-reset muted" hidden></p>
+              <p id="geminiQuotaFooter" class="quota-footer muted">--</p>
             </section>
+          </div>
+          <section id="tokenHistory" class="usage-history" aria-labelledby="tokenHistoryTitle" hidden>
+            <div class="token-chart-head">
+              <h3 id="tokenHistoryTitle">Tokens · 7 days</h3>
+              <span id="tokenHistoryTotal" class="muted">--</span>
+            </div>
+            <div class="token-legend">
+              <span id="claudeTokenLegend" class="token-legend-item" hidden><span class="usage-swatch usage-swatch-claude" aria-hidden="true"></span>Claude <b id="claudeTokenTotal">--</b></span>
+              <span id="codexTokenLegend" class="token-legend-item" hidden><span class="usage-swatch usage-swatch-codex" aria-hidden="true"></span>Codex <b id="codexTokenTotal">--</b></span>
+              <span id="geminiTokenLegend" class="token-legend-item" hidden><span class="usage-swatch usage-swatch-gemini" aria-hidden="true"></span>Gemini <b id="geminiTokenTotal">--</b></span>
+            </div>
+            <div id="tokenChart" class="token-chart" role="group" aria-label="Token usage for the last seven days"></div>
+            <p id="tokenDayDetail" class="token-day-detail" aria-live="polite"></p>
+          </section>
           </div>
         </section>
       </section>
@@ -348,7 +336,6 @@
         <button class="page-link active" type="button" aria-controls="livePage" aria-label="Live metrics" aria-current="page">Live</button>
         <button class="page-link" type="button" aria-controls="historyPage">History</button>
         <button class="page-link" type="button" aria-controls="storagePage">Storage</button>
-        <button class="page-link" type="button" aria-controls="devicesPage" aria-label="Connected devices">Devices</button>
         <button class="page-link" type="button" aria-controls="statusPage">Status</button>
         <button class="page-link" type="button" aria-controls="appsPage">Apps</button>
         <button id="quotaPageButton" class="page-link" type="button" aria-controls="quotaPage" aria-label="AI usage" hidden>AI</button>

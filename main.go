@@ -337,8 +337,9 @@ func main() {
 	}
 	// The quota checker always exists (files-only when polling is off); it
 	// resolves the config dir once and serves /api/quota from the local files.
+	resolvedClaudeDir := resolveClaudeConfigDir(*claudeConfigDir)
 	quotaChecker := newQuotaChecker(QuotaCheckerOptions{
-		ConfigDir: resolveClaudeConfigDir(*claudeConfigDir),
+		ConfigDir: resolvedClaudeDir,
 		Poll:      *claudeQuotaPoll,
 		Logf:      log.Printf,
 		State:     quotaState,
@@ -346,13 +347,14 @@ func main() {
 	state.SetQuotaChecker(quotaChecker)
 	// Token history and default quota come from local transcripts. Optional
 	// Codex quota polling runs independently of these file-only scans.
-	codexChecker := newCodexUsageCheckerWithOptions(resolveCodexConfigDir(*codexConfigDir), CodexQuotaPollOptions{
+	resolvedCodexDir := resolveCodexConfigDir(*codexConfigDir)
+	codexChecker := newCodexUsageCheckerWithOptions(resolvedCodexDir, CodexQuotaPollOptions{
 		Enabled: *codexQuotaPoll,
 		Binary:  *codexBinary,
 		State:   quotaState,
 	})
 	state.SetCodexUsageChecker(codexChecker)
-	geminiChecker := newGeminiUsageCheckerWithOptions(resolveGeminiConfigDir(*geminiConfigDir), GeminiQuotaPollOptions{
+	geminiChecker := newGeminiUsageCheckerWithOptions(resolveGeminiConfigDir(*geminiConfigDir, resolvedClaudeDir, resolvedCodexDir), GeminiQuotaPollOptions{
 		Enabled: *geminiQuotaPoll,
 		Project: resolveGeminiProject(*geminiProject),
 		Logf:    log.Printf,

@@ -562,7 +562,7 @@ function partialGPUFallbackMetrics() {
 function sampleStatus() {
   return {
     status: "ok",
-    dashboard_build: "sysmon-static-v183",
+    dashboard_build: "sysmon-static-v186",
     started_at: new Date(Date.now() - 3720 * 1000).toISOString(),
     uptime_seconds: 3720,
     os: "linux",
@@ -580,7 +580,7 @@ function sampleObservedStatus(clientCheck = {}) {
   const check = {
     seen: true,
     last_seen: new Date(fakeNow - 12_000).toISOString(),
-    dashboard_build: "sysmon-static-v183",
+    dashboard_build: "sysmon-static-v186",
     user_agent: "Mozilla/5.0 iPhone Mobile Safari",
     viewport_width: 390,
     viewport_height: 844,
@@ -627,7 +627,7 @@ function sampleCodexUsageConfigured() {
     configured: true,
     source: "sessions",
     rows: [{ id: "primary", label: "Weekly", percent: 18, resets_at: "2026-08-22T16:00:00Z" }],
-    token_days: sampleTokenDays(),
+    token_days: sampleTokenDays(2),
     fetched_at: new Date(fakeNow - 10_000).toISOString(),
     age_seconds: 10,
     stale: false,
@@ -643,22 +643,25 @@ function sampleGeminiUsageConfigured() {
       { id: "pro", label: "Pro", percent: 25, resets_at: "2026-08-20T00:00:00Z", window_seconds: 86400 },
       { id: "flash", label: "Flash", percent: 10, resets_at: "2026-08-20T00:00:00Z", window_seconds: 86400 },
     ],
-    token_days: sampleTokenDays(),
+    token_days: sampleTokenDays(0).map((day) => (day.date === "2026-08-19" ? { ...day, tokens: 300 } : day)),
     fetched_at: new Date(fakeNow - 10_000).toISOString(),
     age_seconds: 10,
     stale: false,
   };
 }
 
-function sampleTokenDays() {
+// sampleTokenDays is seven days ending on the agent's today (08-19). Claude
+// sends them as is, Codex twice over, Gemini only 300 today, so the stacked
+// chart's days are 0, 3.6k, 7.5k, 0, 12.6k, 5.4k and 2.4k (31.5k in all).
+function sampleTokenDays(scale = 1) {
   return [
     { date: "2026-08-13", tokens: 0 },
-    { date: "2026-08-14", tokens: 1200 },
-    { date: "2026-08-15", tokens: 2500 },
+    { date: "2026-08-14", tokens: 1200 * scale },
+    { date: "2026-08-15", tokens: 2500 * scale },
     { date: "2026-08-16", tokens: 0 },
-    { date: "2026-08-17", tokens: 4200 },
-    { date: "2026-08-18", tokens: 1800 },
-    { date: "2026-08-19", tokens: 700 },
+    { date: "2026-08-17", tokens: 4200 * scale },
+    { date: "2026-08-18", tokens: 1800 * scale },
+    { date: "2026-08-19", tokens: 700 * scale },
   ];
 }
 
@@ -975,7 +978,7 @@ const initialPassiveClientCheck = { ...lastClientCheck };
 const initialClientCheckRequestCount = clientCheckRequests;
 
 const pageLink = (id) => document.pageLinks.find((button) => button.getAttribute("aria-controls") === id);
-for (const [index, id] of ["livePage", "historyPage", "storagePage", "devicesPage"].entries()) {
+for (const [index, id] of ["livePage", "historyPage", "storagePage", "statusPage"].entries()) {
   await pageLink(id).click();
   assert(document.getElementById("pager").scrollLeft === index * 100, `navigation did not scroll to ${id}`);
   assert(pageLink(id).getAttribute("aria-current") === "page", `${id} was not marked current`);
@@ -985,7 +988,7 @@ const pager = document.getElementById("pager");
 pager.scrollLeft = 0;
 await pager.dispatch("scroll");
 assert(pageLink("livePage").getAttribute("aria-current") === "page", "swiping back did not select Live");
-assert(document.getElementById("devicesPage").inert === true, "off-screen devices page stayed focusable");
+assert(document.getElementById("statusPage").inert === true, "off-screen status page stayed focusable");
 
 // History: the agent's buckets seed the card sparklines and the History panel
 // on the first paint, so a reopened app shows what happened while it was away.
@@ -1503,7 +1506,7 @@ assert(document.getElementById("agentMeta").textContent === "up 0m / memory / ap
 context.renderStatus({ ...sampleStatus(), dashboard_build: "sysmon-static-v99" });
 assert(document.getElementById("issuesPanel").hidden === false, "stale dashboard build did not show issues panel");
 assert(document.getElementById("issuesSummary").textContent === "1 issue", "stale dashboard build issue count did not render");
-assert(document.getElementById("issuesList").children[0].textContent === "dashboard build stale: app sysmon-static-v183, server sysmon-static-v99; tap status strip to refresh app or re-add Home Screen app", "stale dashboard build issue did not render");
+assert(document.getElementById("issuesList").children[0].textContent === "dashboard build stale: app sysmon-static-v186, server sysmon-static-v99; tap status strip to refresh app or re-add Home Screen app", "stale dashboard build issue did not render");
 // A stale shell now self-heals: detecting the mismatch is enough, no tap
 // required. (The tap remains as a manual fallback.) The refresh is
 // fire-and-forget from a synchronous render, so drain more than one turn.
@@ -1551,7 +1554,7 @@ assert(document.getElementById("agentMeta").textContent === "up 1h 2m / saved / 
 assert(document.getElementById("issuesPanel").hidden === true, "matching dashboard build did not clear stale-build issue");
 context.renderStatus(sampleObservedStatus({ dashboard_build: "sysmon-static-v80" }));
 assert(document.getElementById("issuesPanel").hidden === false, "stale client-check build did not show issues panel");
-assert(document.getElementById("issuesList").children[0].textContent === "latest client check stale: client sysmon-static-v80, app sysmon-static-v183; reload or re-add Home Screen app", "stale client-check build issue did not render");
+assert(document.getElementById("issuesList").children[0].textContent === "latest client check stale: client sysmon-static-v80, app sysmon-static-v186; reload or re-add Home Screen app", "stale client-check build issue did not render");
 context.renderStatus(sampleStatus());
 context.renderStatus(sampleObservedStatus({ last_seen: new Date(fakeNow - 120_000).toISOString() }));
 assert(document.getElementById("issuesPanel").hidden === false, "stale client-check timestamp did not show issues panel");
@@ -1561,7 +1564,7 @@ context.renderStatus({
   client_check: {
     seen: true,
     last_seen: new Date(fakeNow - 1_000).toISOString(),
-    dashboard_build: "sysmon-static-v183",
+    dashboard_build: "sysmon-static-v186",
     user_agent: "Mozilla/5.0 (X11; Linux x86_64) Firefox/128.0",
     viewport_width: 1440,
     viewport_height: 900,
@@ -1571,7 +1574,7 @@ context.renderStatus({
   device_client_check: {
     seen: true,
     last_seen: new Date(fakeNow - 120_000).toISOString(),
-    dashboard_build: "sysmon-static-v183",
+    dashboard_build: "sysmon-static-v186",
     user_agent: "Mozilla/5.0 iPhone Mobile Safari",
     viewport_width: 390,
     viewport_height: 844,
@@ -1705,7 +1708,7 @@ assert(context.intervalCountForDelay(60000) === 1, "visible dashboard did not re
 assert(context.intervalCountForDelay(30000) === 1, "visible dashboard did not register the client-check timer");
 assert(context.intervalCountForDelay(5000) === 1, "visible dashboard did not register the stale-sample timer");
 assert(initialPassiveClientCheck.viewport_width === 390, "client check did not include viewport width");
-assert(initialPassiveClientCheck.dashboard_build === "sysmon-static-v183", "client check did not include current dashboard build");
+assert(initialPassiveClientCheck.dashboard_build === "sysmon-static-v186", "client check did not include current dashboard build");
 assert(initialPassiveClientCheck.viewport_height === 844, "client check did not include viewport height");
 assert(initialPassiveClientCheck.screen_width === 390, "client check did not include screen width");
 assert(initialPassiveClientCheck.screen_height === 844, "client check did not include screen height");
@@ -1728,25 +1731,109 @@ assert(document.getElementById("quotaPageButton").hidden === false, "configured 
 assert(document.getElementById("claudeUsage").hidden === false, "configured Claude section stayed hidden");
 assert(document.getElementById("codexUsage").hidden === false, "configured Codex section stayed hidden");
 assert(document.getElementById("geminiUsage").hidden === false, "configured Gemini section stayed hidden");
-assert(document.getElementById("aiUsageSummary").textContent === "3 providers", "provider summary did not render");
+// The header carries today's tokens across providers; each column leads with
+// its fullest window, under that window's short name.
+assert(document.getElementById("aiUsageSummary").textContent === "2.4k today", `AI usage header rendered ${JSON.stringify(document.getElementById("aiUsageSummary").textContent)}`);
 assert(document.getElementById("quotaList").children.length === 4, "quota rows did not render");
 assert(document.getElementById("codexQuotaList").children.length === 1, "Codex quota row did not render");
 assert(document.getElementById("geminiQuotaList").children.length === 2, "Gemini quota rows did not render");
-assert(document.getElementById("quotaSummary").textContent === "4 windows", "quota summary did not render");
-assert(document.getElementById("geminiQuotaSummary").textContent === "2 windows", "Gemini quota summary did not render");
 assert(document.getElementById("quotaEmpty").hidden === true, "quota empty state showed while rows rendered");
 assert(document.getElementById("quotaFooter").textContent === "snapshot \u00b7 10s ago", `quota footer rendered ${JSON.stringify(document.getElementById("quotaFooter").textContent)}`);
 assert(document.getElementById("codexQuotaFooter").textContent === "sessions \u00b7 10s ago \u00b7 quota as of 2h ago", "Codex footer did not distinguish scan freshness from quota age");
 assert(document.getElementById("geminiQuotaFooter").textContent === "live \u00b7 10s ago", `Gemini footer rendered ${JSON.stringify(document.getElementById("geminiQuotaFooter").textContent)}`);
-assert(document.getElementById("claudeTokenChart").children.length === 7, "Claude token chart did not render seven days");
-assert(document.getElementById("codexTokenChart").children.length === 7, "Codex token chart did not render seven days");
-assert(document.getElementById("geminiTokenChart").children.length === 7, "Gemini token chart did not render seven days");
-assert(document.getElementById("claudeTokenTotal").textContent === "10.4k total", "Claude token total did not render");
-assert(document.getElementById("codexTokenTotal").textContent === "10.4k total", "Codex token total did not render");
-assert(document.getElementById("geminiTokenTotal").textContent === "10.4k total", "Gemini token total did not render");
-assert(document.getElementById("codexTokenChart").children[4].children[1].children[0].style.values.get("--h") === "100%", "largest token day did not set the chart scale");
-assert(document.getElementById("codexTokenChart").children[0].children[1].children[0].style.values.get("--h") === "0%", "zero token day rendered a non-zero bar");
-assert(document.getElementById("codexTokenChart").children[6].children[2].textContent === "8/19", "token chart did not label bars by date");
+{
+  const text = (id) => document.getElementById(id).textContent;
+  assert(text("claudeUsagePeak") === "41%" && text("claudeUsagePeakLabel") === "7d", `Claude peak = ${text("claudeUsagePeak")} ${text("claudeUsagePeakLabel")}`);
+  assert(text("codexUsagePeak") === "18%" && text("codexUsagePeakLabel") === "7d", "Codex peak did not render");
+  assert(text("geminiUsagePeak") === "25%" && text("geminiUsagePeakLabel") === "Pro", "Gemini peak did not render");
+  const claudeRows = document.getElementById("quotaList").children;
+  const rowLabel = (row) => row.children[0].children[0];
+  assert(["5h", "7d", "7d Fable", "credits"].every((label, index) => rowLabel(claudeRows[index]).textContent === label), "Claude windows lost their short labels");
+  assert(rowLabel(claudeRows[3]).getAttribute("title").includes("$5.00 of $50.00 used"), "a window's note left its label title");
+  const fiveHourBar = claudeRows[0].children[1];
+  assert(
+    fiveHourBar.getAttribute("role") === "meter" && fiveHourBar.getAttribute("aria-valuenow") === "12" && fiveHourBar.getAttribute("aria-label") === "Session (5h)",
+    "a quota bar lost its meter semantics",
+  );
+  assert(fiveHourBar.getAttribute("aria-valuetext").startsWith("12%, resets in"), "a quota bar's spoken value lost its reset");
+  // Calm windows print nothing under the bar: the column only spells out an
+  // expiry or a forecast that needs attention.
+  assert([...claudeRows].every((row) => row.children.length === 2), "a calm window printed a note under its bar");
+  assert(text("claudeUsageReset").startsWith("5h resets in") && document.getElementById("claudeUsageReset").hidden === false, "Claude's soonest reset did not render");
+  assert(text("geminiUsageReset").startsWith("Pro resets in"), "Gemini's soonest reset did not render");
+  const short = (label, id = "") => context.quotaShortLabel({ id, label });
+  assert(
+    short("Session (5h)") === "5h" &&
+      short("Weekly (all)") === "7d" &&
+      short("Weekly") === "7d" &&
+      short("Weekly (Fable)") === "7d Fable" &&
+      short("Usage credits", "credits") === "credits" &&
+      short("3P (5h)") === "5h 3P" &&
+      short("Flash (24h)") === "24h Flash" &&
+      short("3-day") === "3d" &&
+      short("90-minute") === "90m" &&
+      short("Flash Lite") === "Flash Lite",
+    "quota short labels drifted",
+  );
+  // Inside a provider's own column its name is dropped from the model slot.
+  const own = (label) => context.quotaShortLabel({ id: "", label }, "Gemini");
+  assert(own("Gemini (5h)") === "5h" && own("Weekly (Gemini)") === "7d" && own("3P (5h)") === "5h 3P", "a provider's own name stayed in its short labels");
+  // A window at 0% with no reset time is left out (Gemini lists unused
+  // per-model buckets that way); one that is counting down stays.
+  const gemini = sampleGeminiUsageConfigured();
+  context.renderGeminiUsage({ ...gemini, rows: [...gemini.rows, { id: "3p_5h", label: "3P (5h)", percent: 0 }, { id: "3p_week", label: "Weekly (3P)", percent: 0.3, resets_at: "" }] });
+  assert(document.getElementById("geminiQuotaList").children.length === 2, "an unused window (0%, no reset) was not left out");
+  context.renderGeminiUsage({ ...gemini, rows: [{ id: "3p_5h", label: "3P (5h)", percent: 0, resets_at: "2026-08-20T00:00:00Z" }] });
+  assert(document.getElementById("geminiQuotaList").children.length === 1, "a 0% window counting down was left out");
+  context.renderGeminiUsage({ ...gemini, rows: [{ id: "3p_5h", label: "3P (5h)", percent: 0 }] });
+  assert(document.getElementById("geminiQuotaList").children.length === 0 && text("geminiUsagePeak") === "0%", "an all-unused provider did not read 0%");
+  assert(document.getElementById("geminiQuotaEmpty").hidden === true, "an all-unused provider claimed it had no windows");
+  assert(document.getElementById("geminiUsageReset").hidden === true, "an all-unused provider showed a reset");
+  context.renderGeminiUsage(gemini);
+}
+// One stacked column per day for every provider, on one scale.
+{
+  const chart = document.getElementById("tokenChart");
+  const text = (id) => document.getElementById(id).textContent;
+  assert(document.getElementById("tokenHistory").hidden === false, "token history stayed hidden");
+  assert(chart.children.length === 7, "token chart did not render seven days");
+  assert(text("tokenHistoryTotal") === "31.5k total", `token history total = ${text("tokenHistoryTotal")}`);
+  assert(text("claudeTokenTotal") === "10.4k" && text("codexTokenTotal") === "20.8k" && text("geminiTokenTotal") === "300", "legend totals did not render");
+  assert(["claude", "codex", "gemini"].every((provider) => document.getElementById(`${provider}TokenLegend`).hidden === false), "a configured provider left the legend");
+  const stack = (index) => chart.children[index].children[1].children[0];
+  assert(stack(4).style.values.get("--h") === "100%", "the largest day did not set the shared scale");
+  assert(stack(1).style.values.get("--h") === `${(3600 / 12600) * 100}%`, "a smaller day was not drawn on the shared scale");
+  assert(stack(0).style.values.get("--h") === "0%" && stack(0).children.length === 0, "an empty day drew a bar");
+  // Segments stack in legend order and skip a provider with nothing that day.
+  const bigDay = stack(4).children;
+  assert(bigDay.length === 2 && bigDay[0].classList.contains("token-seg-claude") && bigDay[1].classList.contains("token-seg-codex"), "the 8/17 stack lost its segment order");
+  assert(Math.abs(Number(bigDay[0].style.values.get("--share")) - 1 / 3) < 1e-9, "a segment's share of its day was wrong");
+  const todayColumn = chart.children[6];
+  assert(stack(6).children.length === 3 && stack(6).children[2].classList.contains("token-seg-gemini"), "today's stack lost a provider");
+  assert(todayColumn.children[0].textContent === "2.4k", "a day's total did not cap its column");
+  assert(todayColumn.children[2].textContent === "today" && todayColumn.classList.contains("token-day-today"), "today was not marked as unfinished");
+  assert(chart.children[5].children[2].textContent === "8/18" && !chart.children[5].classList.contains("token-day-today"), "past days lost their date labels");
+  assert(chart.children[4].getAttribute("aria-label").includes(`${(12600).toLocaleString()} tokens`), "a day's accessible name lost its total");
+  // Today is selected first; tapping a day writes its breakdown under the
+  // chart, because a title tooltip never shows on a phone.
+  const detail = document.getElementById("tokenDayDetail");
+  assert(todayColumn.getAttribute("aria-pressed") === "true" && chart.children[4].getAttribute("aria-pressed") === "false", "today was not selected first");
+  assert(detail.textContent.startsWith("Today so far \u00b7 2.4k") && detail.textContent.includes("Gemini 300"), `today's breakdown = ${JSON.stringify(detail.textContent)}`);
+  await chart.children[4].click();
+  assert(chart.children[4].getAttribute("aria-pressed") === "true" && todayColumn.getAttribute("aria-pressed") === "false", "tapping a day did not select it");
+  assert(
+    !detail.textContent.startsWith("Today") &&
+      detail.textContent.includes("12.6k") &&
+      detail.textContent.includes("Claude 4.2k") &&
+      detail.textContent.includes("Codex 8.4k") &&
+      detail.textContent.includes("Gemini 0"),
+    `tapped day breakdown = ${JSON.stringify(detail.textContent)}`,
+  );
+  // A refresh keeps the chosen day.
+  context.renderCodexUsage(sampleCodexUsageConfigured());
+  assert(document.getElementById("tokenChart").children[4].getAttribute("aria-pressed") === "true", "a refresh dropped the chosen day");
+  await document.getElementById("tokenChart").children[6].click();
+}
 // The 60 s status tick refreshes quota alongside status (verify-dashboard pins
 // the interval inventory; a fifth interval would fail those counts).
 runIntervalsForDelay(60000);
@@ -1782,7 +1869,9 @@ assert(document.getElementById("codexQuotaList").children[0].children[0].childre
 fakeNow += 31_000;
 context.refreshUsageFreshness();
 const expiredCodexRow = document.getElementById("codexQuotaList").children[0];
-assert(expiredCodexRow.children[0].children[1].textContent === "awaiting refresh", "expired quota retained a percentage");
+assert(expiredCodexRow.children[0].children[1].textContent === "--", "expired quota retained a percentage");
+assert(expiredCodexRow.children[1].getAttribute("aria-label") === "Weekly: awaiting refresh, window expired", `expired bar label = ${expiredCodexRow.children[1].getAttribute("aria-label")}`);
+assert(document.getElementById("codexUsagePeak").textContent === "--", "an expired-only provider kept a peak percentage");
 assert(!expiredCodexRow.children[1].children[0].style.values.has("--w"), "expired quota retained its filled bar");
 assert(expiredCodexRow.children[2].textContent.includes("window expired"), "expired quota did not explain its state");
 fakeNow = usageFreshnessClock;
@@ -1832,18 +1921,25 @@ context.renderCodexUsage(sampleCodexUsageConfigured());
   fakeNow = paceNow;
   context.renderQuota({ ...sampleQuotaConfigured(), rows: [session(50, 4 * hour), session(10, 2.5 * hour, { id: "seven_day", label: "Weekly (all)", window_seconds: 5 * 3600 })] });
   const pacedRow = document.getElementById("quotaList").children[0];
-  assert(pacedRow.children[2].textContent === "resets in 4h00m \u00b7 full in 1h00m", `paced row note = ${JSON.stringify(pacedRow.children[2].textContent)}`);
-  const paceSpan = pacedRow.children[2].children.find((child) => typeof child === "object");
-  assert(paceSpan?.classList.contains("quota-pace") && paceSpan.classList.contains("quota-pace-warn"), "pace forecast did not render in a warning span");
-  assert(document.getElementById("quotaList").children[1].children[2].textContent === "resets in 2h30m \u00b7 plenty left", "calm pace did not render beside the countdown");
+  assert(pacedRow.children[2]?.textContent === "full in 1h00m", `paced row note = ${JSON.stringify(pacedRow.children[2]?.textContent)}`);
+  assert(pacedRow.children[2].classList.contains("quota-pace") && pacedRow.children[2].classList.contains("quota-pace-warn"), "pace forecast did not render in a warning line");
+  // A calm forecast stays out of the column; the bar still speaks it.
+  const calmRow = document.getElementById("quotaList").children[1];
+  assert(calmRow.children.length === 2, "a calm forecast printed under its bar");
+  assert(calmRow.children[1].getAttribute("aria-valuetext") === "10%, resets in 2h30m, plenty left", `calm bar value = ${calmRow.children[1].getAttribute("aria-valuetext")}`);
+  assert(document.getElementById("claudeUsageReset").textContent === "7d resets in 2h30m", `soonest reset = ${document.getElementById("claudeUsageReset").textContent}`);
   // The 60 s tick re-renders it: as time passes the forecast moves on.
   fakeNow = paceNow + hour;
   context.refreshUsageFreshness();
-  assert(document.getElementById("quotaList").children[0].children[2].textContent.startsWith("resets in 3h00m \u00b7 full in"), "held rows did not refresh the pace forecast");
+  const heldRow = document.getElementById("quotaList").children[0];
+  assert(
+    heldRow.children[2]?.textContent.startsWith("full in") && heldRow.children[1].getAttribute("aria-valuetext").startsWith("50%, resets in 3h00m"),
+    "held rows did not refresh the pace forecast",
+  );
   fakeNow = pacedClock;
   context.renderQuota(sampleQuotaConfigured());
   // The sample rows (resets in 2026, clock in 1970) carry no forecast.
-  assert(!document.getElementById("quotaList").children[0].children[2].textContent.includes("full in"), "sample row forecast with an inconsistent clock");
+  assert([...document.getElementById("quotaList").children].every((row) => row.children.length === 2), "sample row forecast with an inconsistent clock");
 }
 // Resuming the PWA refreshes the usage page immediately. It owns no timer, so
 // without this a backgrounded phone rendered its last-fetched quota until the
@@ -1866,6 +1962,8 @@ assert(document.getElementById("quotaList").children.length === 0, "configured-e
 assert(document.getElementById("quotaEmpty").hidden === false, "configured-empty host did not show the quota empty state");
 assert(document.getElementById("quotaFooter").textContent.includes("stale"), "stale flag missing from quota footer");
 assert(document.getElementById("quotaFooter").textContent.includes("not found"), "quota error missing from footer");
+assert(document.getElementById("claudeTokenLegend").hidden === true, "a provider without token days stayed in the legend");
+assert(document.getElementById("claudeUsagePeak").textContent === "--", "a provider without windows showed a peak");
 // Back to rows...
 quotaMode = "rows";
 await context.fetchQuota();
@@ -1906,7 +2004,7 @@ await context.fetchCodexUsage();
 await flushMicrotasks();
 assert(document.getElementById("codexUsage").hidden === true, "404 Codex response left its provider visible");
 context.renderQuota({ configured: false, source: "none", rows: [], stale: false });
-assert(document.getElementById("aiUsageSummary").textContent === "1 provider", "Gemini-only setup did not show one provider");
+assert(document.getElementById("aiUsageSummary").textContent === "300 today", "Gemini-only setup did not count its own tokens");
 assert(document.getElementById("quotaPageButton").hidden === false, "Gemini-only setup hid the AI navigation button");
 assert(pageLink("quotaPage").getAttribute("aria-current") === "page", "Gemini-only setup left the AI page");
 geminiUsageMode = "404";
@@ -1915,6 +2013,8 @@ await flushMicrotasks();
 assert(document.getElementById("geminiUsage").hidden === true, "404 Gemini response left its provider visible");
 assert(document.getElementById("quotaPage").hidden === true, "page stayed visible with all providers absent");
 assert(document.getElementById("quotaPageButton").hidden === true, "button stayed visible with all providers absent");
+assert(document.getElementById("tokenHistory").hidden === true, "token history stayed visible with all providers absent");
+assert(document.getElementById("aiUsageSummary").textContent === "--", "the AI header kept a total with all providers absent");
 assert(pageLink("appsPage").getAttribute("aria-current") === "page", "hiding AI usage did not return to Apps");
 const codexBeforeLatch = codexUsageRequests;
 const geminiBeforeLatch = geminiUsageRequests;
@@ -3681,7 +3781,7 @@ assert(!document.getElementById("micCtl").classList.contains("activity-active"),
   };
   const hostsPayload = {
     hosts: [
-      { id: "local", name: "labbox", self: true, source: "local", online: true, os: "linux", dashboard_build: "sysmon-static-v183" },
+      { id: "local", name: "labbox", self: true, source: "local", online: true, os: "linux", dashboard_build: "sysmon-static-v186" },
       { id: "peer", name: "peer", source: "tailscale", online: true, os: "windows", dashboard_build: "sysmon-static-v99", address: "peer.tailnet.example:9443" },
       { id: "gone", name: "gone", source: "configured", online: false, error: "dial: connection refused" },
     ],
