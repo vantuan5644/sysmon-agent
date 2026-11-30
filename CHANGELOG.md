@@ -4,6 +4,14 @@ Versions are plain numbers. What each one changes is written here, not in its na
 The full notes of a published release are on its
 [GitHub release page](https://github.com/vantuan5644/sysmon-agent/releases).
 
+## 0.2.12 (2026-11-30)
+
+- **More room for the dashboard.** A shorter header and smaller quick controls
+  leave more vertical space for gauges and charts. Mic and camera activity
+  stay visible in portrait and landscape.
+- **Gemini CLI usage** remains available alongside Claude Code and Codex, with
+  local token history and opt-in live quota polling.
+
 ## 0.2.11 (2026-11-30)
 
 ### Added

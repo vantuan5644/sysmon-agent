@@ -110,7 +110,7 @@ button {
   height: 100svh;
   margin: 0 auto;
   /* Flex column so the pager (flex: 1 1 auto) grows to fill the viewport and the
-     page dots stay below the pager and host controls stay above every page, instead
+     page navigation stays below the pager and host controls stay above every page, instead
      of being pushed below the fold by a tall page 3. Each .page then owns its
      own vertical scroller (see .page below), so the document never has to grow
      past the viewport. */
@@ -146,8 +146,8 @@ html.standalone-gap .shell {
   grid-template-columns: fit-content(55%) minmax(130px, 1fr) auto;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  min-height: 48px;
+  gap: 8px;
+  min-height: 38px;
   flex: 0 0 auto;
 }
 
@@ -185,7 +185,7 @@ html.standalone-gap .shell {
 .topbar-id {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 7px;
   min-width: 0;
 }
 
@@ -200,7 +200,7 @@ html.standalone-gap .shell {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  line-height: 1.25;
+  line-height: 1.15;
 }
 
 .eyebrow {
@@ -232,16 +232,25 @@ h2 {
   font-size: 0.92rem;
 }
 
-.top-actions,
 .control-row {
   display: flex;
   gap: 6px;
 }
 
 .top-actions {
+  --top-action-size: 30px;
   display: grid;
-  grid-template-columns: repeat(4, 34px);
+  grid-template-columns: repeat(4, var(--top-action-size));
   justify-content: flex-end;
+  gap: 4px;
+}
+
+.top-actions .button {
+  width: var(--top-action-size);
+  min-width: var(--top-action-size);
+  min-height: var(--top-action-size);
+  padding: 0;
+  font-size: 0.95rem;
 }
 
 .button,
@@ -293,7 +302,7 @@ h2 {
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .status-strip {
@@ -643,11 +652,12 @@ body.host-remote .host-controls {
   align-items: center;
   align-content: center;
   column-gap: 6px;
-  row-gap: 3px;
+  row-gap: 1px;
   margin: 0;
-  min-height: 30px;
+  min-height: 28px;
   color: var(--muted);
   font-size: 0.68rem;
+  line-height: 1.2;
   cursor: pointer;
   touch-action: manipulation;
 }
@@ -675,7 +685,7 @@ body.host-remote .host-controls {
   font-size: 0.72rem;
   font-weight: 600;
   letter-spacing: 0.02em;
-  padding: 1px 6px;
+  padding: 0 5px;
   border-radius: 10px;
   border: 1px solid transparent;
   color: var(--muted);
@@ -778,8 +788,8 @@ body.host-remote .host-controls {
 .host-controls {
   flex: 0 0 auto;
   z-index: 20;
-  margin: 6px 0;
-  padding: 4px;
+  margin: 4px 0 2px;
+  padding: 2px;
   background: var(--panel-strong);
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -796,9 +806,9 @@ body.host-remote .host-controls {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  min-height: 48px;
-  padding: 6px 4px;
+  gap: 1px;
+  min-height: 44px;
+  padding: 1px 3px;
   touch-action: manipulation;
 }
 
@@ -807,9 +817,9 @@ body.host-remote .host-controls {
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  width: 1.25rem;
-  height: 1.25rem;
-  font-size: 1.2rem;
+  width: 1rem;
+  height: 1rem;
+  font-size: 1rem;
   line-height: 1;
 }
 
@@ -825,7 +835,7 @@ body.host-remote .host-controls {
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--muted);
-  min-height: 22px;
+  min-height: 11px;
   line-height: 11px;
   white-space: normal;
   text-overflow: ellipsis;
@@ -2254,18 +2264,21 @@ body.host-remote .host-controls {
     --detail-size: 0.96rem;
   }
 
-  .button,
-  .control-btn {
+  .button {
     padding: 0 9px;
   }
 
   .topbar {
     grid-template-columns: fit-content(55%) minmax(140px, 1fr);
-    gap: 6px 10px;
+    gap: 3px 8px;
+  }
+
+  .topbar-id {
+    grid-row: 1 / 3;
   }
 
   .top-actions {
-    grid-column: 1 / -1;
+    grid-column: 2;
   }
 }
 
@@ -2294,15 +2307,11 @@ body.host-remote .host-controls {
     gap: 1px;
     padding: 0 1px;
   }
-
-  .control-btn {
-    padding: 0 4px;
-  }
 }
 
 @media (pointer: coarse) {
   .top-actions {
-    grid-template-columns: repeat(4, 40px);
+    --top-action-size: 32px;
   }
 
   .button {
@@ -2312,13 +2321,8 @@ body.host-remote .host-controls {
     padding: 0;
   }
 
-  .status-strip {
-    min-height: 40px;
-  }
-
   .alerts-chip {
-    min-height: 34px;
-    padding: 2px 11px;
+    min-height: 32px;
   }
 
   .metric-card {
@@ -2342,7 +2346,7 @@ body.host-remote .host-controls {
     min-height: 100svh;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 4px;
   }
 
   h1 {
@@ -2350,11 +2354,7 @@ body.host-remote .host-controls {
   }
 
   .topbar {
-    min-height: 38px;
-  }
-
-  .status-strip {
-    margin: 0;
+    min-height: 34px;
   }
 
   .panel {
@@ -2413,20 +2413,7 @@ body.host-remote .host-controls {
   }
 
   .host-controls {
-    margin-top: 0;
-    padding-top: 6px;
-    padding-bottom: 6px;
-  }
-
-  .control-btn {
-    flex-direction: row;
-    gap: 6px;
-    min-height: 36px;
-    padding: 4px 6px;
-  }
-
-  .control-glyph {
-    font-size: 1rem;
+    margin: 0;
   }
 }
 
@@ -2608,10 +2595,9 @@ body.host-remote .host-controls {
   gap: 3px;
   max-width: 100%;
   font-size: 0.625rem;
-  line-height: 12px;
+  line-height: 11px;
   white-space: nowrap;
 }
-.control-btn:has(.control-summary) .control-label { min-height: 11px; }
 .control-device-state { color: var(--text); font-weight: 700; }
 .control-state-separator, .control-usage { color: var(--muted); }
 .control-btn.activity-active .control-usage { color: var(--capture-busy); }
@@ -2642,6 +2628,44 @@ body.host-remote .host-controls {
   .mic-live-bars i:nth-child(2) { transform: scaleY(0.85); }
   .control-btn.pending .control-device-state,
   .control-btn.pending #volumeCtlLabel { animation: none; }
+}
+
+@media (orientation: landscape) and (max-height: 500px) and (min-width: 640px) {
+  .control-btn {
+    flex-direction: row;
+    gap: 4px;
+    min-height: 32px;
+  }
+
+  .control-btn:has(.control-summary) {
+    display: grid;
+    grid-template-columns: auto minmax(0, max-content);
+    grid-template-rows: repeat(2, auto);
+    gap: 0 5px;
+    align-content: center;
+    justify-items: center;
+  }
+
+  .control-btn:has(.control-summary) .control-glyph {
+    grid-row: 1 / 3;
+  }
+
+  .activity-active .mic-live-bars,
+  .activity-active .camera-live-dot {
+    top: 100%;
+    left: 50%;
+    transform: translateX(-50%);
+  }
+
+  .activity-active .mic-live-bars,
+  .mic-live-bars i {
+    height: 6px;
+  }
+
+  .activity-active .camera-live-dot {
+    width: 5px;
+    height: 5px;
+  }
 }
 
 /* Pairing screen: covers the app while an agent that requires pairing refuses

@@ -249,10 +249,10 @@ function verifyStaticLayout(fixturePath) {
     `@media (max-width: 360px)`,
     `min-width: 0;`,
     `@media (pointer: coarse)`,
-    `grid-template-columns: repeat(4, 40px);`,
-    `@media (max-width: 480px)`,
+    `--top-action-size: 32px;`,
+    `grid-template-columns: repeat(4, var(--top-action-size));`,
     `flex-direction: column;`,
-    `grid-column: 1 / -1;`,
+    `grid-column: 2;`,
     `@media (orientation: landscape) and (max-height: 500px)`,
     `flex: 1 1 auto;`,
     `width: min(21vw, 172px, max(0px, calc(100cqh - 110px)));`,
@@ -348,14 +348,10 @@ function assertNarrowPhoneLayoutFits() {
     throw new Error(`narrow metric cards need ${metricRequiredWidthPX}px but have ${metricCardWidthPX}px`);
   }
 
-  const coarseActionWidthPX = (4 * 40) + (3 * 6);
-  if (coarseActionWidthPX > contentWidthPX) {
-    throw new Error(`coarse header controls need ${coarseActionWidthPX}px but have ${contentWidthPX}px`);
-  }
-
-  const stackedActionWidthPX = (contentWidthPX - (3 * 6)) / 4;
-  if (stackedActionWidthPX < 40) {
-    throw new Error(`narrow stacked header buttons are only ${stackedActionWidthPX}px wide`);
+  const coarseActionWidthPX = (4 * 32) + (3 * 4);
+  const statusColumnWidthPX = 140;
+  if (coarseActionWidthPX > statusColumnWidthPX) {
+    throw new Error(`coarse header controls need ${coarseActionWidthPX}px but have ${statusColumnWidthPX}px`);
   }
 }
 
