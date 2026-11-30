@@ -4,6 +4,26 @@ Versions are plain numbers. What each one changes is written here, not in its na
 The full notes of a published release are on its
 [GitHub release page](https://github.com/vantuan5644/sysmon-agent/releases).
 
+## 0.2.11 (2026-11-30)
+
+### Added
+
+- **Gemini CLI on the AI usage page** alongside Claude Code and Codex. The
+  seven-day token chart reads local session files. Live quota for Pro, Flash,
+  and Flash Lite is available through opt-in Google Cloud Code Assist polling.
+- **Dedicated History, Storage, and Devices pages.** Use the labeled
+  navigation or swipe between pages. Devices lists the clients paired to
+  the serving agent.
+- **Automatic update notice.** When the agent finds a new release, the
+  dashboard opens a dismissible notice above the page navigation.
+
+### Improved
+
+- **Easier-to-read NET gauge.** Download digits match the size of the other
+  gauges. The NET card labels latency as Ping, shows packet loss on the
+  same line when present, and shows the Wi-Fi band and channel when reported
+  by Windows or Linux.
+
 ## 0.2.10 (2026-11-29)
 
 The text under the four gauges lines up, nothing in it is cut off, and memory

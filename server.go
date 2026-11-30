@@ -189,6 +189,22 @@ func newHTTPHandlerWithController(collector MetricsCollector, static fs.FS, stat
 		}
 		writeJSON(w, http.StatusOK, checker.Status(time.Now().UTC()))
 	})
+	// Gemini CLI stores session token histories under ~/.gemini/tmp/*/chats/
+	// and optionally polls Google Cloud Code Assist quota when -gemini-quota-poll
+	// is enabled. Serve a cached, read-only summary.
+	mux.HandleFunc("GET /api/gemini-usage", func(w http.ResponseWriter, r *http.Request) {
+		checker := state.GeminiUsageChecker()
+		if checker == nil {
+			writeJSON(w, http.StatusOK, GeminiUsageStatus{
+				Configured: false,
+				Source:     "none",
+				Rows:       []QuotaRow{},
+				TokenDays:  []TokenUsageDay{},
+			})
+			return
+		}
+		writeJSON(w, http.StatusOK, checker.Status(time.Now().UTC()))
+	})
 	// Host switching (peers.go). GET /api/hosts lists this agent plus the
 	// peers it knows; ?refresh=1 asks for a rescan (rate-limited). The
 	// /api/hosts/{id}/... routes relay to a known peer by id; the address

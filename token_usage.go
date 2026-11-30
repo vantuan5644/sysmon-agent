@@ -640,11 +640,12 @@ func (c *CodexUsageChecker) Refresh(now time.Time) {
 	c.mu.Unlock()
 }
 
-// tokenUsageSampler owns the periodic transcript scans for both providers.
-// API requests only read the resulting in-memory snapshots.
+// tokenUsageSampler owns the periodic transcript scans for all local AI
+// providers. API requests only read the resulting in-memory snapshots.
 type tokenUsageSampler struct {
 	claude   *QuotaChecker
 	codex    *CodexUsageChecker
+	gemini   *GeminiUsageChecker
 	interval time.Duration
 
 	mu      sync.Mutex
@@ -653,8 +654,12 @@ type tokenUsageSampler struct {
 	started bool
 }
 
-func newTokenUsageSampler(claude *QuotaChecker, codex *CodexUsageChecker) *tokenUsageSampler {
-	return &tokenUsageSampler{claude: claude, codex: codex, interval: tokenUsageRefreshInterval}
+func newTokenUsageSampler(claude *QuotaChecker, codex *CodexUsageChecker, gemini ...*GeminiUsageChecker) *tokenUsageSampler {
+	var g *GeminiUsageChecker
+	if len(gemini) > 0 {
+		g = gemini[0]
+	}
+	return &tokenUsageSampler{claude: claude, codex: codex, gemini: g, interval: tokenUsageRefreshInterval}
 }
 
 func (s *tokenUsageSampler) Refresh(now time.Time) {
@@ -670,6 +675,9 @@ func (s *tokenUsageSampler) Refresh(now time.Time) {
 	if s.codex != nil {
 		s.codex.Refresh(now)
 	}
+	if s.gemini != nil {
+		s.gemini.Refresh(now)
+	}
 }
 
 func (s *tokenUsageSampler) Start() {
@@ -677,7 +685,9 @@ func (s *tokenUsageSampler) Start() {
 		return
 	}
 	s.mu.Lock()
-	configured := (s.claude != nil && s.claude.configDir != "") || (s.codex != nil && s.codex.configDir != "")
+	configured := (s.claude != nil && s.claude.configDir != "") ||
+		(s.codex != nil && s.codex.configDir != "") ||
+		(s.gemini != nil && s.gemini.configDir != "")
 	if s.started || !configured {
 		s.mu.Unlock()
 		return

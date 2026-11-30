@@ -78,17 +78,6 @@
       <button id="statusStrip" class="status-refresh" type="button" aria-label="Refresh metrics now" title="Refresh metrics now"></button>
     </header>
 
-    <section id="updatePanel" class="panel update-panel" role="status" aria-live="polite" hidden>
-      <span class="update-body">
-        <span id="updateText" class="update-text">--</span>
-        <code id="updateCommand" class="update-command" hidden></code>
-      </span>
-      <span class="update-actions">
-        <button id="updateApplyBtn" class="update-btn" type="button">Update</button>
-        <button id="updateDismissBtn" class="update-dismiss" type="button" aria-label="Dismiss update notice">×</button>
-      </span>
-    </section>
-
     <section class="host-controls" aria-label="Host controls">
       <span id="deviceActivityStatus" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></span>
       <section class="control-row" aria-label="Host controls">
@@ -126,7 +115,7 @@
     </section>
 
     <div id="pager" class="pager">
-      <section class="page" aria-label="Live metrics">
+      <section class="page" id="livePage" aria-label="Live metrics">
         <section class="gauge-grid" aria-label="Primary metrics">
           <article class="metric-card">
             <div class="gauge" id="cpuGauge">
@@ -174,6 +163,7 @@
             <div class="gauge" id="netGauge">
               <div class="gauge-ring-inner" aria-hidden="true"></div>
               <div class="gauge-center">
+                <span class="gauge-sub" id="netUnit" hidden></span>
                 <span class="gauge-value" id="netValue">--</span>
                 <span class="gauge-sub" id="netSub" aria-live="polite">--</span>
               </div>
@@ -186,14 +176,7 @@
           </article>
         </section>
       </section>
-      <section class="page" aria-label="More status">
-        <section id="alertsPanel" class="panel alerts-panel" role="button" tabindex="0" aria-label="Alert details" aria-expanded="false" aria-live="polite" hidden>
-          <div class="section-head">
-            <h2>Alerts</h2>
-            <span id="alertsSummary" class="muted">--</span>
-          </div>
-          <div id="alertsList" class="rows"></div>
-        </section>
+      <section class="page" id="historyPage" aria-label="History">
         <section id="historyPanel" class="panel history-panel" role="region" aria-label="Recent history" hidden>
           <div class="section-head">
             <h2>History</h2>
@@ -201,19 +184,51 @@
           </div>
           <div id="historyList" class="history-list"></div>
         </section>
-        <section id="gpuEnginesPanel" class="panel gpu-engines-panel" role="region" aria-label="GPU engines" hidden>
-          <div class="section-head">
-            <h2>GPU engines</h2>
-            <span id="gpuEnginesSummary" class="muted">--</span>
-          </div>
-          <div id="gpuEnginesList" class="engine-list"></div>
-        </section>
+        <p class="panel page-placeholder">No history samples yet.</p>
+      </section>
+      <section class="page" id="storagePage" aria-label="Storage">
         <section id="storagePanel" class="panel storage-panel" role="region" aria-label="Storage devices" aria-live="polite" hidden>
           <div class="section-head">
             <h2>Storage</h2>
             <span id="storageSummary" class="muted">--</span>
           </div>
           <div id="storageList" class="rows"></div>
+        </section>
+        <p class="panel page-placeholder">No storage data available for this host.</p>
+      </section>
+      <section class="page" id="devicesPage" aria-label="Connected devices">
+        <section id="pairingPanel" class="panel pairing-panel" role="region" aria-labelledby="pairingTitle" hidden>
+          <div class="section-head">
+            <h2 id="pairingTitle">Paired devices</h2>
+            <span id="pairingSummary" class="muted">--</span>
+          </div>
+          <div id="pairedList" class="paired-list"></div>
+          <div id="pairingWindowBox" class="pairing-window" aria-live="polite" hidden>
+            <span class="pairing-window-label">PIN for a new device</span>
+            <span id="pairingWindowPin" class="pairing-window-pin">--</span>
+            <div id="pairingWindowQr" class="pairing-window-qr" hidden></div>
+            <span id="pairingWindowNote" class="pairing-window-note">--</span>
+          </div>
+          <p id="pairingPanelError" class="pairing-panel-error" role="alert" hidden></p>
+          <p id="pairingAppHint" class="pairing-app-hint" hidden>--</p>
+          <button id="pairAnotherBtn" class="pair-another" type="button">Pair another device</button>
+        </section>
+        <p class="panel page-placeholder">Manage paired devices from the host dashboard when pairing is enabled.</p>
+      </section>
+      <section class="page" id="statusPage" aria-label="Status">
+        <section id="alertsPanel" class="panel alerts-panel" role="button" tabindex="0" aria-label="Alert details" aria-expanded="false" aria-live="polite" hidden>
+          <div class="section-head">
+            <h2>Alerts</h2>
+            <span id="alertsSummary" class="muted">--</span>
+          </div>
+          <div id="alertsList" class="rows"></div>
+        </section>
+        <section id="gpuEnginesPanel" class="panel gpu-engines-panel" role="region" aria-label="GPU engines" hidden>
+          <div class="section-head">
+            <h2>GPU engines</h2>
+            <span id="gpuEnginesSummary" class="muted">--</span>
+          </div>
+          <div id="gpuEnginesList" class="engine-list"></div>
         </section>
         <section id="dockerPanel" class="panel docker-panel" role="region" aria-label="Docker containers" hidden>
           <div class="section-head">
@@ -234,22 +249,6 @@
           <span class="page-empty-title">All clear</span>
           <span class="page-empty-sub">No issues reported</span>
         </section>
-        <section id="pairingPanel" class="panel pairing-panel" role="region" aria-labelledby="pairingTitle" hidden>
-          <div class="section-head">
-            <h2 id="pairingTitle">Paired devices</h2>
-            <span id="pairingSummary" class="muted">--</span>
-          </div>
-          <div id="pairedList" class="paired-list"></div>
-          <div id="pairingWindowBox" class="pairing-window" aria-live="polite" hidden>
-            <span class="pairing-window-label">PIN for a new device</span>
-            <span id="pairingWindowPin" class="pairing-window-pin">--</span>
-            <div id="pairingWindowQr" class="pairing-window-qr" hidden></div>
-            <span id="pairingWindowNote" class="pairing-window-note">--</span>
-          </div>
-          <p id="pairingPanelError" class="pairing-panel-error" role="alert" hidden></p>
-          <p id="pairingAppHint" class="pairing-app-hint" hidden>--</p>
-          <button id="pairAnotherBtn" class="pair-another" type="button">Pair another device</button>
-        </section>
         <section id="notifyPanel" class="panel notify-panel" role="region" aria-labelledby="notifyTitle" hidden>
           <div class="section-head">
             <h2 id="notifyTitle">Host alerts</h2>
@@ -263,7 +262,7 @@
           </div>
         </section>
       </section>
-      <section class="page" aria-label="App details">
+      <section class="page" id="appsPage" aria-label="App details">
         <section id="processesPanel" class="panel processes-panel">
           <div class="section-head">
             <h2>Apps</h2>
@@ -323,19 +322,50 @@
                 <div id="codexTokenChart" class="token-chart" role="group" aria-label="Codex token usage for the last seven days"></div>
               </div>
             </section>
+            <section id="geminiUsage" class="usage-provider" aria-label="Gemini usage" hidden>
+              <div class="usage-provider-head">
+                <h3>Gemini</h3>
+                <span id="geminiQuotaSummary" class="muted">--</span>
+              </div>
+              <div id="geminiQuotaList" class="rows"></div>
+              <p id="geminiQuotaEmpty" class="quota-empty muted" aria-live="polite" hidden>No quota window reported</p>
+              <div id="geminiQuotaFooter" class="quota-footer muted">--</div>
+              <div class="token-chart-block">
+                <div class="token-chart-head">
+                  <span>Tokens · 7 days</span>
+                  <span id="geminiTokenTotal" class="muted">--</span>
+                </div>
+                <div id="geminiTokenChart" class="token-chart" role="group" aria-label="Gemini token usage for the last seven days"></div>
+              </div>
+            </section>
           </div>
         </section>
       </section>
     </div>
 
-    <nav id="pageDots" class="page-dots" aria-label="Dashboard pages">
-      <button id="pageDot0" class="page-dot active" type="button" aria-label="Live metrics" aria-current="true"></button>
-      <button id="pageDot1" class="page-dot" type="button" aria-label="More status" aria-current="false"></button>
-      <button id="pageDot2" class="page-dot" type="button" aria-label="App details" aria-current="false"></button>
-      <button id="pageDot3" class="page-dot" type="button" aria-label="AI usage" aria-current="false" hidden></button>
-    </nav>
+    <footer class="dashboard-footer">
+      <nav id="pageNav" class="page-nav" aria-label="Dashboard pages">
+        <button class="page-link active" type="button" aria-controls="livePage" aria-label="Live metrics" aria-current="page">Live</button>
+        <button class="page-link" type="button" aria-controls="historyPage">History</button>
+        <button class="page-link" type="button" aria-controls="storagePage">Storage</button>
+        <button class="page-link" type="button" aria-controls="devicesPage" aria-label="Connected devices">Devices</button>
+        <button class="page-link" type="button" aria-controls="statusPage">Status</button>
+        <button class="page-link" type="button" aria-controls="appsPage">Apps</button>
+        <button id="quotaPageButton" class="page-link" type="button" aria-controls="quotaPage" aria-label="AI usage" hidden>AI</button>
+      </nav>
+      <section id="updatePanel" class="panel update-panel" aria-label="Sysmon update" hidden>
+        <span class="update-body">
+          <span id="updateText" class="update-text"></span>
+          <code id="updateCommand" class="update-command" hidden></code>
+        </span>
+        <span class="update-actions">
+          <button id="updateApplyBtn" class="update-btn" type="button">Update</button>
+          <button id="updateDismissBtn" class="update-dismiss" type="button" aria-label="Dismiss update notice">×</button>
+        </span>
+      </section>
 
-
+      <span id="updateAnnouncement" class="visually-hidden" role="status" aria-atomic="true"></span>
+    </footer>
   </main>
 
   <div id="hostSheet" class="host-sheet" hidden>

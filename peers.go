@@ -75,11 +75,12 @@ const (
 // checks and self-update are deliberately absent: those belong to the agent
 // serving the app (they describe the viewing device, or replace this binary).
 var peerRelayRoutes = map[string]string{
-	"metrics":     "/api/metrics",
-	"status":      "/api/status",
-	"quota":       "/api/quota",
-	"codex-usage": "/api/codex-usage",
-	"history":     "/api/history",
+	"metrics":      "/api/metrics",
+	"status":       "/api/status",
+	"quota":        "/api/quota",
+	"codex-usage":  "/api/codex-usage",
+	"gemini-usage": "/api/gemini-usage",
+	"history":      "/api/history",
 }
 
 // agentInstanceID identifies this agent process. Discovery uses it to drop an

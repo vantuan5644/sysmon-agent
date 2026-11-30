@@ -13,6 +13,47 @@ import (
 	"testing"
 )
 
+func TestWindowsWiFiAssociationMatchesDefaultRoute(t *testing.T) {
+	const wifi = `
+    Name       : Wi-Fi 1
+    GUID       : 00000000-0000-0000-0000-000000000001
+    SSID       : Other network
+    Band       : 2.4 GHz
+    Channel    : 6
+
+    Name       : Wi-Fi 2
+    GUID       : A0000000-0000-0000-0000-000000000002
+    SSID       : Home:Office
+    BSSID      : 00:00:00:00:00:00
+    Radio type : 802.11ax
+    Band       : 6 GHz
+    Channel    : 5
+
+    Name       : Wi-Fi 3
+    GUID       : 00000000-0000-0000-0000-000000000003
+    SSID       : Third network
+    Radio type : 802.11ac
+    Channel    : 44
+`
+	for _, tc := range []struct {
+		guid, ssid, band string
+		channel          int
+	}{
+		{"{a0000000-0000-0000-0000-000000000002}", "Home:Office", "6GHz", 5},
+		{"00000000-0000-0000-0000-000000000003", "Third network", "5GHz", 44},
+		{"00000000-0000-0000-0000-000000000004", "Wi-Fi", "", 0},
+	} {
+		got := parseNetshWiFi(wifi, tc.guid)
+		if !got.Available || got.Kind != "wifi" || got.Name != tc.ssid || got.WiFiBand != tc.band || got.WiFiChannel != tc.channel {
+			t.Errorf("Wi-Fi association for %s = %+v", tc.guid, got)
+		}
+	}
+	ambiguous := parseNetshWiFi("GUID: one\nRadio type: 802.11ax\nChannel: 5\n", "one")
+	if ambiguous.WiFiBand != "" || ambiguous.WiFiChannel != 5 {
+		t.Fatalf("Wi-Fi with ambiguous channel = %+v", ambiguous)
+	}
+}
+
 func TestWindowsAdapterRAMCapacityReportsTotalOnly(t *testing.T) {
 	got := windowsAdapterRAMCapacity(8 * 1024 * 1024 * 1024)
 	if got.Available {

@@ -243,10 +243,7 @@ func detectNetworkUplink(ctx context.Context) NetworkUplink {
 		return NetworkUplink{Available: false, Error: "no default route"}
 	}
 	if isWirelessIface(iface) {
-		if ssid, ok := readWifiSSID(ctx, iface); ok {
-			return NetworkUplink{Available: true, Kind: "wifi", Name: ssid}
-		}
-		return NetworkUplink{Available: true, Kind: "wifi", Name: "Wi-Fi"}
+		return readWiFiUplink(ctx, iface)
 	}
 	return NetworkUplink{Available: true, Kind: "ethernet", Name: wiredUplinkName(iface)}
 }
@@ -301,56 +298,85 @@ func isWirelessIface(iface string) bool {
 	return false
 }
 
-// readWifiSSID returns the SSID the interface is associated with, preferring
-// `iw dev <iface> link` and falling back to `nmcli`. Either tool missing or the
-// link being down degrades to (",", false).
-func readWifiSSID(ctx context.Context, iface string) (string, bool) {
+// Read the association already in use. The NetworkManager fallback reads its
+// cached access-point list for this interface without requesting a scan.
+func readWiFiUplink(ctx context.Context, iface string) NetworkUplink {
 	if path, err := exec.LookPath("iw"); err == nil {
 		callCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		out, err := trackedOutput(exec.CommandContext(callCtx, path, "dev", iface, "link"))
 		cancel()
 		if err == nil {
-			if ssid, ok := parseIwSSID(string(out)); ok {
-				return ssid, true
+			ssid, frequency := parseIwWiFi(string(out))
+			if ssid != "" || frequency > 0 {
+				band, channel := wifiBandChannel(frequency)
+				return connectedWiFi(ssid, band, channel)
 			}
 		}
 	}
 	if path, err := exec.LookPath("nmcli"); err == nil {
 		callCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		out, err := trackedOutput(exec.CommandContext(callCtx, path, "-t", "-f", "active,ssid", "dev", "wifi"))
+		cmd := exec.CommandContext(callCtx, path, "-t", "-e", "no", "-f", "active,freq,ssid", "dev", "wifi", "list", "ifname", iface, "--rescan", "no")
+		cmd.Env = append(os.Environ(), "LC_ALL=C")
+		out, err := trackedOutput(cmd)
 		cancel()
 		if err == nil {
-			if ssid, ok := parseNmcliSSID(string(out)); ok {
-				return ssid, true
-			}
+			ssid, frequency := parseNmcliWiFi(string(out))
+			band, channel := wifiBandChannel(frequency)
+			return connectedWiFi(ssid, band, channel)
 		}
 	}
-	return "", false
+	return connectedWiFi("", "", 0)
 }
 
-func parseIwSSID(out string) (string, bool) {
+func parseIwWiFi(out string) (ssid string, frequency int) {
 	for _, line := range strings.Split(out, "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "SSID:") {
-			ssid := strings.TrimSpace(strings.TrimPrefix(line, "SSID:"))
-			if ssid != "" {
-				return ssid, true
-			}
+		key, value, _ := strings.Cut(strings.TrimSpace(line), ":")
+		switch key {
+		case "SSID":
+			ssid = strings.TrimSpace(value)
+		case "freq":
+			frequency = parseWiFiMHz(value)
 		}
 	}
-	return "", false
+	return ssid, frequency
 }
 
-func parseNmcliSSID(out string) (string, bool) {
+func parseNmcliWiFi(out string) (ssid string, frequency int) {
 	for _, line := range strings.Split(out, "\n") {
-		if strings.HasPrefix(line, "yes:") {
-			ssid := strings.TrimSpace(strings.TrimPrefix(line, "yes:"))
-			if ssid != "" {
-				return ssid, true
-			}
+		fields := strings.SplitN(line, ":", 3)
+		if len(fields) == 3 && fields[0] == "yes" {
+			return strings.TrimSpace(fields[2]), parseWiFiMHz(fields[1])
 		}
 	}
-	return "", false
+	return "", 0
+}
+
+func parseWiFiMHz(value string) int {
+	mhz, _ := strconv.Atoi(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(value), " MHz")))
+	return mhz
+}
+
+// Map an association's primary frequency using the Linux cfg80211 channel
+// formulas, including the special channels at 2484 and 5935 MHz.
+func wifiBandChannel(mhz int) (string, int) {
+	switch {
+	case mhz == 2484:
+		return "2.4GHz", 14
+	case mhz >= 2412 && mhz <= 2472 && (mhz-2407)%5 == 0:
+		return "2.4GHz", (mhz - 2407) / 5
+	case mhz >= 4910 && mhz <= 4980 && mhz%5 == 0:
+		return "4.9GHz", (mhz - 4000) / 5
+	case mhz > 5000 && mhz < 5925 && mhz%5 == 0:
+		return "5GHz", (mhz - 5000) / 5
+	case mhz == 5935:
+		return "6GHz", 2
+	case mhz >= 5955 && mhz <= 7115 && mhz%5 == 0:
+		return "6GHz", (mhz - 5950) / 5
+	case mhz >= 58320 && mhz <= 70200 && (mhz-56160)%2160 == 0:
+		return "60GHz", (mhz - 56160) / 2160
+	default:
+		return "", 0
+	}
 }
 
 // wiredUplinkName labels a wired uplink "Ethernet", appending the negotiated

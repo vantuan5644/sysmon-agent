@@ -133,7 +133,7 @@ func TestServiceWorkerCachingPolicy(t *testing.T) {
 	}
 	sw := string(data)
 	for _, needle := range []string{
-		`const STATIC_CACHE = "sysmon-static-v181"`,
+		`const STATIC_CACHE = "sysmon-static-v182"`,
 		`const STATIC_ASSET_SET = new Set(STATIC_ASSETS);`,
 		`self.skipWaiting()`,
 		`self.clients.claim()`,
@@ -415,7 +415,7 @@ func TestDashboardStatusAndSettingsUseTimeouts(t *testing.T) {
 	for _, needle := range []string{
 		`const metricsTimeoutMS = 4500;`,
 		`const auxiliaryTimeoutMS = 5000;`,
-		`const dashboardBuild = "sysmon-static-v181";`,
+		`const dashboardBuild = "sysmon-static-v182";`,
 		`const clientCheckIntervalMS = 30000;`,
 		`const clientCheckStaleAfterMS = clientCheckIntervalMS * 3;`,
 		`const clientCheckDebounceMS = 500;`,
@@ -751,8 +751,7 @@ func TestDashboardRendersMetricAlertsPanel(t *testing.T) {
 }
 
 // TestAlertsPanelLivesOnTheStatusPage guards the structural decision that the
-// alerts DETAIL lives inside the "More status" pager page (with the storage and
-// issues panels) rather than in the fixed shell chrome above the pager. The
+// alerts detail lives inside the Status page with the issues panel rather than in the fixed shell chrome above the pager. The
 // shell is a definite height, so anything above the pager is subtracted from it
 // on EVERY page: while the panel sat in the chrome, a hot drive or a warm board
 // sensor permanently shrank the CPU/GPU/RAM/NET gauges by ~250px on a phone.
@@ -766,14 +765,14 @@ func TestAlertsPanelLivesOnTheStatusPage(t *testing.T) {
 	}
 	indexHTML := string(index)
 
-	statusPage := strings.Index(indexHTML, `<section class="page" aria-label="More status">`)
+	statusPage := strings.Index(indexHTML, `<section class="page" id="statusPage" aria-label="Status">`)
 	alertsPanel := strings.Index(indexHTML, `id="alertsPanel"`)
-	storagePanel := strings.Index(indexHTML, `id="storagePanel"`)
-	if statusPage == -1 || alertsPanel == -1 || storagePanel == -1 {
-		t.Fatalf("index.html missing a structural anchor: statusPage=%d alertsPanel=%d storagePanel=%d", statusPage, alertsPanel, storagePanel)
+	appsPage := strings.Index(indexHTML, `<section class="page" id="appsPage"`)
+	if statusPage == -1 || alertsPanel == -1 || appsPage == -1 {
+		t.Fatalf("index.html missing a structural anchor: statusPage=%d alertsPanel=%d appsPage=%d", statusPage, alertsPanel, appsPage)
 	}
-	if !(statusPage < alertsPanel && alertsPanel < storagePanel) {
-		t.Fatalf("#alertsPanel must live inside the \"More status\" page, above #storagePanel (statusPage@%d, alertsPanel@%d, storagePanel@%d)", statusPage, alertsPanel, storagePanel)
+	if !(statusPage < alertsPanel && alertsPanel < appsPage) {
+		t.Fatalf("#alertsPanel must live inside the Status page (statusPage@%d, alertsPanel@%d, appsPage@%d)", statusPage, alertsPanel, appsPage)
 	}
 
 	alertsChip := strings.Index(indexHTML, `id="alertsChip"`)
@@ -1322,9 +1321,11 @@ func TestAIUsagePageHasBothProvidersAndTokenCharts(t *testing.T) {
 		`id="quotaPage" aria-label="AI usage"`,
 		`id="claudeUsage"`,
 		`id="codexUsage"`,
+		`id="geminiUsage"`,
 		`id="claudeTokenChart"`,
 		`id="codexTokenChart"`,
-		`id="pageDot3" class="page-dot" type="button" aria-label="AI usage"`,
+		`id="geminiTokenChart"`,
+		`id="quotaPageButton" class="page-link" type="button" aria-controls="quotaPage" aria-label="AI usage"`,
 	} {
 		if !strings.Contains(string(index), needle) {
 			t.Fatalf("index.html missing AI usage markup %q", needle)
@@ -1338,6 +1339,8 @@ func TestAIUsagePageHasBothProvidersAndTokenCharts(t *testing.T) {
 	for _, needle := range []string{
 		`fetchCodexUsage();`,
 		`fetchWithTimeout(hostAPIPath("codex-usage")`,
+		`fetchGeminiUsage();`,
+		`fetchWithTimeout(hostAPIPath("gemini-usage")`,
 		`function renderTokenChart(`,
 		`payload.token_days`,
 		`fetchQuota();`,

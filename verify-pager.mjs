@@ -14,7 +14,7 @@
 // that class of bug; only measuring the rendered box tree can.
 //
 // It loads the REAL static/index.html + static/styles.css in a headless
-// Chromium, fills page 3 with a realistic row count, and asserts the three
+// Chromium, fills the Apps page with a realistic row count, and asserts the three
 // invariants that define the layout:
 //
 //   1. the document itself does not scroll (the shell is pinned to the viewport)
@@ -38,7 +38,7 @@ import { fileURLToPath } from "node:url";
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const tempRoot = mkdtempSync(join(tmpdir(), "sysmon-pager-"));
 
-// Row count for page 3. processes.go sends up to processTopHardCap (30) rows, so
+// Row count for the Apps page. processes.go sends up to processTopHardCap (30) rows, so
 // this reproduces the worst case the dashboard actually renders.
 const processRowCount = 30;
 const viewport = { width: Number(process.env.SYSMON_LAYOUT_WIDTH || 390), height: Number(process.env.SYSMON_LAYOUT_HEIGHT || 667) };
@@ -107,7 +107,7 @@ function probeScript() {
   return `
 <script>
 window.addEventListener("load", function () {
-  // Populate page 3 the way renderApps() does, at the worst-case row count.
+  // Populate the Apps page the way renderApps() does, at the worst-case row count.
   var body = document.getElementById("processesBody");
   for (var i = 0; i < ${processRowCount}; i++) {
     var row = document.createElement("div");
@@ -120,12 +120,12 @@ window.addEventListener("load", function () {
       '<span class="processes-cell">0 B/s</span>';
     body.appendChild(row);
   }
-  // Page 2 carries the storage panel, which renderStorage() un-hides.
+  // The Storage page carries the storage panel, which renderStorage() un-hides.
   var storage = document.getElementById("storagePanel");
   if (storage) {
     storage.hidden = false;
   }
-  // Page 2 also carries the alerts panel (moved off the fixed shell chrome),
+  // The Status page carries the alerts panel (moved off the fixed shell chrome),
   // which renderMetricAlerts() un-hides and fills at the collapsed row count.
   // Same fixture contract as the quota page: a conditional element left hidden
   // measures 0px, so un-hide and FILL it before measuring.
@@ -144,7 +144,7 @@ window.addEventListener("load", function () {
   if (alertsChip) {
     alertsChip.hidden = false;
   }
-  // Page 4 is conditional and each provider is conditional within it. Un-hide
+  // The AI usage page is conditional and each provider is conditional within it. Un-hide
   // both providers and populate quota rows plus seven-day charts so this probes
   // the real worst-case AI usage layout.
   var quotaPage = document.getElementById("quotaPage");
@@ -152,8 +152,10 @@ window.addEventListener("load", function () {
     quotaPage.hidden = false;
     var claudeUsage = document.getElementById("claudeUsage");
     var codexUsage = document.getElementById("codexUsage");
+    var geminiUsage = document.getElementById("geminiUsage");
     claudeUsage.hidden = false;
     codexUsage.hidden = false;
+    geminiUsage.hidden = false;
     var quotaList = document.getElementById("quotaList");
     for (var q = 0; q < 4; q++) {
       var quotaRow = document.createElement("div");
@@ -174,7 +176,16 @@ window.addEventListener("load", function () {
       '<div class="quota-bar"><span class="quota-bar-fill"></span></div>' +
       '<div class="quota-note">resets in 6d</div>';
     codexList.appendChild(codexRow);
-    for (var chartId of ["claudeTokenChart", "codexTokenChart"]) {
+    var geminiList = document.getElementById("geminiQuotaList");
+    var geminiRow = document.createElement("div");
+    geminiRow.className = "quota-row";
+    geminiRow.innerHTML =
+      '<div class="quota-row-head"><span class="quota-label">Pro</span>' +
+      '<span class="quota-pct">25%</span></div>' +
+      '<div class="quota-bar"><span class="quota-bar-fill"></span></div>' +
+      '<div class="quota-note">resets in 12h</div>';
+    geminiList.appendChild(geminiRow);
+    for (var chartId of ["claudeTokenChart", "codexTokenChart", "geminiTokenChart"]) {
       var chart = document.getElementById(chartId);
       for (var d = 0; d < 7; d++) {
         var day = document.createElement("div");
@@ -187,18 +198,20 @@ window.addEventListener("load", function () {
       }
     }
   }
-  var quotaDot = document.getElementById("pageDot3");
+  var quotaDot = document.getElementById("quotaPageButton");
   if (quotaDot) {
     quotaDot.hidden = false;
   }
 
   // The widest string each gauge center can show (CPU, GPU, RAM, NET order).
-  var gaugeSamples = ["100%", "100%", "100%", '\u219399.9<span class="gauge-unit">MB/s</span>'];
-  var gaugeSubSamples = ["4.7/5.5GHz", "23.9/24.0G", "1000/1024G", "\u219199.9MB/s"];
+  var gaugeSamples = ["100%", "100%", "100%", "99.9"];
+  var gaugeSubSamples = ["4.7/5.5GHz", "23.9/24.0G", "1000/1024G", '<span class="net-rate-unit">\u2191</span>99.9<span class="net-rate-unit">MB/s</span>'];
   Array.from(document.querySelectorAll(".gauge")).forEach(function (gauge, index) {
     gauge.querySelector(".gauge-value").innerHTML = gaugeSamples[index];
-    gauge.querySelector(".gauge-sub").textContent = gaugeSubSamples[index];
+    gauge.querySelector(".gauge-sub:not(#netUnit)").innerHTML = gaugeSubSamples[index];
   });
+  document.getElementById("netUnit").hidden = false;
+  document.getElementById("netUnit").textContent = "\u2193 MB/s";
   // The text rows under each gauge, filled with the widest reading each one
   // is sized for (styles.css: .card-detail 9.4cqw, .card-note 7.6cqw). The GPU
   // name is longer than any row fits on purpose: an identity line ends in an
@@ -206,14 +219,14 @@ window.addEventListener("load", function () {
   document.getElementById("cpuName").textContent = "AMD Ryzen 9 7950X";
   document.getElementById("gpuName").textContent = "NVIDIA GeForce RTX 4090 Founders Edition";
   document.getElementById("memName").textContent = "DDR5 \u00b7 6000/4800 JEDEC";
-  document.getElementById("netName").innerHTML = '<svg class="icon"><use href="#icon-ethernet"></use></svg>Ethernet \u00b7 2.5 Gb/s';
+  document.getElementById("netName").innerHTML = '<svg class="icon"><use href="#icon-wifi"></use></svg><span class="net-uplink-name">A deliberately long Wi-Fi network name</span><span class="net-wifi-details"> 2.4GHz/Ch 6</span>';
   var gpuDetail = document.getElementById("gpuDetail");
   gpuDetail.textContent = "49\u00b0C \u00b7 112 W";
   var gpuNote = document.getElementById("gpuNote");
   gpuNote.innerHTML = '<span class="gpu-hotspot-detail">Hotspot 85\u00b0C</span><span class="gpu-vram-detail"> \u00b7 VRAM 94\u00b0C</span>';
   document.getElementById("memDetail").textContent = "12.3 GB swap";
   document.getElementById("memNote").textContent = "Pressure critical";
-  document.getElementById("netDetail").textContent = "150 ms \u00b7 12.5% loss";
+  document.getElementById("netDetail").innerHTML = '<span class="net-latency">Ping 1999ms \u00b7 99.9% loss</span>';
   var tsPill = '<span class="ts-pill ts-on" role="img"><svg viewBox="0 0 24 24" width="14" height="14"><circle cx="12" cy="12" r="8" fill="currentColor"></circle></svg></span>';
   document.getElementById("netNote").innerHTML = '<span class="ts-label">Tailscale</span>' + tsPill + tsPill;
   var trends = ["gpuTrend", "memTrend", "netTrend"].map(function (id) {
@@ -316,9 +329,10 @@ window.addEventListener("load", function () {
       var center = gauge.querySelector(".gauge-center");
       var centerRect = center.getBoundingClientRect();
       var value = gauge.querySelector(".gauge-value");
-      var sub = gauge.querySelector(".gauge-sub");
+      var sub = gauge.querySelector(".gauge-sub:not(#netUnit)");
       return { top: rect.top, bottom: rect.bottom, diameter: rect.width,
         centerWidth: centerRect.width, centerHeight: centerRect.height,
+        valueSize: parseFloat(getComputedStyle(value).fontSize),
         valueWidth: value.clientWidth, valueContentWidth: value.scrollWidth,
         subWidth: sub.clientWidth, subContentWidth: sub.scrollWidth,
         cardTop: gauge.closest(".metric-card").getBoundingClientRect().top,
@@ -364,6 +378,7 @@ window.addEventListener("load", function () {
     alertsChipInPager: !!(alertsChipEl && alertsChipEl.closest("#pager")),
     pages: pages.map(function (page) {
       return {
+        id: page.id,
         height: page.offsetHeight,
         contentHeight: page.scrollHeight,
         scrollsInternally: page.scrollHeight > page.clientHeight + 1,
@@ -388,6 +403,27 @@ window.addEventListener("load", function () {
       return { id: id, left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
     }),
   };
+  var nav = document.getElementById("pageNav");
+  var notice = document.getElementById("updatePanel");
+  var pagerHeightBeforeNotice = pager.offsetHeight;
+  notice.hidden = false;
+  notice.querySelector("#updateText").textContent = "Sysmon v0.3.0 is available.";
+  notice.classList.add("update-applying");
+  report.updateNotice = {
+    top: notice.getBoundingClientRect().top,
+    bottom: notice.getBoundingClientRect().bottom,
+    right: notice.getBoundingClientRect().right,
+    navTop: nav.getBoundingClientRect().top,
+    pagerHeightBefore: pagerHeightBeforeNotice,
+    pagerHeightAfter: pager.offsetHeight,
+    dismissWidth: notice.querySelector("#updateDismissBtn").offsetWidth,
+  };
+  report.pageLinks = Array.from(nav.querySelectorAll("button"), function (button) {
+    return { page: button.getAttribute("aria-controls"), width: button.offsetWidth, height: button.offsetHeight };
+  });
+  report.detailPages = ["historyPanel", "storagePanel", "pairingPanel"].map(function (id) {
+    return document.getElementById(id).closest(".page").id;
+  });
   var node = document.createElement("div");
   node.id = "PROBE";
   node.textContent = JSON.stringify(report);
@@ -526,6 +562,9 @@ function assertPagerInvariants(m) {
       throw new Error("Gauge text exceeds the center: " + JSON.stringify(gauge));
     }
   }
+  if (m.gauges[3].valueSize + 0.25 < m.gauges[0].valueSize) {
+    throw new Error("NET download digits are smaller than the CPU reading");
+  }
   if (m.gauges.some((gauge) => gauge.top < gauge.cardTop || gauge.bottom > gauge.labelTop)) {
     throw new Error("Gauge is clipped or overlaps its label: " + JSON.stringify(m.gauges));
   }
@@ -590,8 +629,17 @@ function assertPagerInvariants(m) {
     );
   }
 
-  if (m.pages.length < 2) {
-    throw new Error(`expected at least 2 pager pages, found ${m.pages.length}. ${detail}`);
+  const expectedPages = "livePage,historyPage,storagePage,devicesPage,statusPage,appsPage,quotaPage";
+  if (m.pages.map((page) => page.id).join(",") !== expectedPages ||
+      m.pageLinks.map((link) => link.page).join(",") !== expectedPages ||
+      m.detailPages.join(",") !== "historyPage,storagePage,devicesPage" ||
+      m.pageLinks.some((link) => link.width < 44 || link.height < 24)) {
+    throw new Error("Dashboard page order, detail panels, or navigation targets are incorrect: " + detail);
+  }
+  const notice = m.updateNotice;
+  if (notice.top < 0 || notice.bottom > notice.navTop || notice.right > m.viewportWidth ||
+      notice.pagerHeightBefore !== notice.pagerHeightAfter || notice.dismissWidth < 24) {
+    throw new Error("Update notice overlaps navigation, resizes the pager, or hides its dismiss button: " + JSON.stringify(notice));
   }
 
   // A conditional page left hidden measures 0px and would fail the fill assert
@@ -631,7 +679,7 @@ function assertPagerInvariants(m) {
     );
   }
 
-  // 4. The alerts detail lives INSIDE a pager page ("More status") so a
+  // 4. The alerts detail lives INSIDE a pager page ("Status") so a
   // populated alert list scrolls with its page instead of shrinking the pager
   // on every page, while the chip linking to it stays OUTSIDE the pager,
   // riding the status-strip row in the shell chrome. This is the measured
@@ -639,7 +687,7 @@ function assertPagerInvariants(m) {
   // prove the markup moved, this proves the layout followed.
   if (!m.alertsPanelInPager) {
     throw new Error(
-      `#alertsPanel is not inside a .page; the alerts detail must scroll with the "More status" page instead of permanently shrinking the pager. ${detail}`,
+      `#alertsPanel is not inside a .page; the alerts detail must scroll with the "Status" page instead of permanently shrinking the pager. ${detail}`,
     );
   }
   if (m.alertsChipInPager) {

@@ -130,6 +130,7 @@ type RuntimeState struct {
 	updateChecker *UpdateChecker
 	quotaChecker  *QuotaChecker
 	codexChecker  *CodexUsageChecker
+	geminiChecker *GeminiUsageChecker
 	peers         *peerRegistry
 	pairing       *pairingStore
 	// pairingLinkFallback is where a "Pair another device" QR code points
@@ -238,6 +239,20 @@ func (s *RuntimeState) CodexUsageChecker() *CodexUsageChecker {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.codexChecker
+}
+
+// SetGeminiUsageChecker wires the local Gemini CLI usage reader into the API.
+func (s *RuntimeState) SetGeminiUsageChecker(checker *GeminiUsageChecker) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.geminiChecker = checker
+}
+
+// GeminiUsageChecker returns the wired Gemini checker, or nil in bare test states.
+func (s *RuntimeState) GeminiUsageChecker() *GeminiUsageChecker {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.geminiChecker
 }
 
 // SetPeerRegistry wires the host list and relay behind /api/hosts. Set once
