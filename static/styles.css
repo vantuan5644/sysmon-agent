@@ -280,7 +280,7 @@ h2 {
   background: #3a2c0e;
 }
 
-/* Alerts moved off the fixed shell chrome onto the "More status" page, so a
+/* Alerts moved off the fixed shell chrome onto the Status page, so a
    threshold breach no longer permanently shrinks the pager on every page (the
    shell is a DEFINITE height -- see .shell -- so anything above the pager is
    subtracted from it). What stays global is this one-glyph chip: it rides the
@@ -849,22 +849,10 @@ body.host-remote .host-controls {
   cursor: not-allowed;
 }
 
-/* iOS StandBy-style horizontal pager: page 1 is the live gauges, page 2 is the
-   Issues / "all clear" status. Swipe left-right between them; scroll-snap keeps
-   each page locked to the viewport. The body limits touch to vertical panning,
-   so the pager re-enables horizontal panning for the swipe. */
+/* Native scrolling handles horizontal swipes between pages. Each page fills
+   the available height and scrolls vertically within the pager. */
 .pager {
   display: flex;
-  /* Pages have different natural heights (the gauges page is fixed; the Issues
-     page grows with the issue count). A flex row sizes itself to the TALLER page
-     and stretches the shorter one, leaving dead space below it -- the "blank
-     below the gauges" when issues pile up. flex-start keeps each page at its
-     natural height so it stays measurable. With the shell now a flex column,
-     the pager grows to fill the viewport (flex: 1 1 auto, min-height: 0) and each
-     .page scrolls internally, so the document never grows past the viewport. */
-  /* stretch (not flex-start): each page must fill the pager's now-definite
-     height so it can be its own scroller. flex-start sized every page to its
-     own content instead, which is what left the short pages ending mid-screen. */
   align-items: stretch;
   flex: 1 1 auto;
   min-height: 0;
@@ -882,13 +870,19 @@ body.host-remote .host-controls {
   display: none;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .pager {
+    scroll-behavior: auto;
+  }
+}
+
 .page {
   flex: 0 0 100%;
   width: 100%;
   min-width: 100%;
   /* Each page owns its own vertical scroller: align-items: stretch on the pager
      gives it the pager's full (definite) height, and overflow-y: auto makes a
-     tall page 3 scroll internally instead of inflating the whole shell.
+     tall page scroll internally instead of inflating the whole shell.
      min-height: 0 lets it actually shrink to that height rather than being
      floored by its content. overscroll-behavior-y: contain stops a page scroll
      from chaining to the document/body bounce.
@@ -907,7 +901,7 @@ body.host-remote .host-controls {
 /* The landscape-kiosk media query below sets `.page { display: flex }`, and an
    author `display` declaration outranks the UA rule that makes the `hidden`
    attribute work -- the same trap `.update-panel` documents. Without this
-   override, the conditional fourth page (AI usage) would be VISIBLE in
+   override, the conditional AI usage page would be visible in
    landscape on every host, configured or not. File scope + [hidden] gives
    specificity (0,2,0), which beats the media query's `.page` (0,1,0) regardless
    of source order. (TestHiddenElementsAreActuallyHidden enforces the class.) */
@@ -915,35 +909,52 @@ body.host-remote .host-controls {
   display: none;
 }
 
-/* Defensive: `.page-dot` sets no `display` today, but a hidden conditional dot
-   must never rely on that staying true. */
-.page-dot[hidden] {
-  display: none;
+.dashboard-footer {
+  position: relative;
+  flex: none;
 }
 
-.page-dots {
+.page-nav {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
   align-items: center;
-  gap: 8px;
-  margin: 10px 0 2px;
+  gap: 2px;
+  margin: 4px 0 2px;
 }
 
-.page-dot {
-  width: 8px;
-  height: 8px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: var(--line);
-  transition: background 0.2s ease, transform 0.2s ease;
+.page-link {
+  min-width: 44px;
+  min-height: 34px;
+  padding: 0 2px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-weight: 650;
   touch-action: manipulation;
   cursor: pointer;
 }
 
-.page-dot.active {
-  background: var(--accent);
-  transform: scale(1.3);
+.page-link.active {
+  border-color: var(--line);
+  background: var(--panel-strong);
+  color: var(--accent);
+}
+
+.page-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.page-placeholder {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.page > section:not([hidden]) + .page-placeholder {
+  display: none;
 }
 
 .page-empty {
@@ -1040,8 +1051,8 @@ body.host-remote .host-controls {
      the ring is too small for it. Each limit keeps that gauge's widest string
      under 65% of the diameter, inside the inner ring's 71% hole. The font is
      monospace, so widths are character counts at 0.6em: "100%" is 2.36em with
-     the value's tracking, so 26cqw; NET overrides it for "↓99.9MB/s" with its
-     unit at .gauge-unit's size (4.3em). The widest sub is 10 characters
+     the value's tracking, so 26cqw. NET puts the download unit on its own
+     line so its digits use the same size. The widest sub is 10 characters
      ("23.9/24.0G", 6em), so 10cqw. */
   --value-fit: 26cqw;
   /* Everything in a 2x2 card except the gauge, plus half the grid gap; the
@@ -1061,15 +1072,6 @@ body.host-remote .host-controls {
   background:
     radial-gradient(circle at center, var(--panel) 0 60%, transparent 61%),
     conic-gradient(var(--c) calc(var(--p) * 1%), #263342 0);
-}
-
-#netGauge {
-  --value-fit: 15cqw;
-}
-
-.gauge-unit {
-  font-size: 0.55em;
-  font-weight: 650;
 }
 
 @media (min-width: 560px) {
@@ -1130,6 +1132,22 @@ body.host-remote .host-controls {
   line-height: 1.05;
 }
 
+#netUnit {
+  font-size: min(0.88rem, 9cqw);
+}
+
+#netGauge .gauge-center {
+  gap: 0;
+}
+
+#netSub {
+  font-size: min(1.05rem, 11cqw);
+}
+
+.net-rate-unit {
+  font-size: 0.8em;
+}
+
 .gauge.unavailable {
   --p: 100;
   --c: #394656;
@@ -1175,12 +1193,29 @@ body.host-remote .host-controls {
   vertical-align: -0.22em;
 }
 
+#netName {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.net-uplink-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.net-wifi-details {
+  flex: none;
+  margin-inline-start: 0.45em;
+  color: var(--text);
+}
+
 /* The card's main reading (CPU/GPU temperature and power, RAM swap, NET
    latency): one bold line. The size is a design size per layout
    (--detail-size) capped by the card's width, so it shrinks instead of
    wrapping. Every glyph is 0.6em and each space 0.2em less (word-spacing):
-   9.4cqw fits the widest reading, the 19-character "150 ms · 12.5% loss"
-   with four spaces (10.6em). */
+   NET uses its own smaller cap to fit a ping reading with packet loss. */
 .card-detail {
   --detail-size: 1.02rem;
   color: var(--text);
@@ -1202,6 +1237,17 @@ body.host-remote .host-controls {
 
 .card-detail.crit {
   color: var(--bad);
+}
+
+#netDetail {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.net-latency {
+  font-size: min(1em, 7.15cqw);
+  line-height: 1;
 }
 
 /* The card's second reading (busy threads, GPU hotspot/VRAM, RAM pressure
@@ -1363,7 +1409,7 @@ body.host-remote .host-controls {
   font-size: 0.78rem;
 }
 
-/* Per-drive storage panel (page 2). Each device is one row: model/name/size +
+/* Per-drive storage panel. Each device is one row: model/name/size +
    temperature up top, a horizontal fill bar coloured by the disk_warn
    threshold, and used/total + mountpoints beneath. Mirrors the .rows/.row
    density of the alerts/issues panels. */
@@ -1440,7 +1486,7 @@ body.host-remote .host-controls {
   font-variant-numeric: tabular-nums;
 }
 
-/* History panel ("More status" page): the agent's last 15 minutes, one strip
+/* History panel (History page): the agent's last 15 minutes, one strip
    of 90 peak bars per metric with the window's peak beside it. The bars reuse
    .sparkline-bar so colours and the unavailable look match the cards. */
 .history-list {
@@ -1539,7 +1585,7 @@ body.host-remote .host-controls {
   opacity: 0.8;
 }
 
-/* Docker containers panel ("More status" page, docker.go): one compact row per
+/* Docker containers panel (Status page, docker.go): one compact row per
    container, name and CPU share up top, health, status and image beneath with
    memory used/limit on the right. Only present with the agent's -docker. */
 .docker-row {
@@ -1612,7 +1658,7 @@ body.host-remote .host-controls {
   color: var(--warn);
 }
 
-/* AI usage page (fourth pager page): provider quota rows plus local transcript
+/* AI usage page: provider quota rows plus local transcript
    token history. Provider sections stack on a phone and share the row in a wide
    viewport so the page stays useful in both portrait and StandBy landscape. */
 .quota-panel {
@@ -1798,7 +1844,7 @@ body.host-remote .host-controls {
 
 @media (min-width: 720px) {
   .usage-providers {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
     align-items: start;
   }
 }
@@ -1874,16 +1920,23 @@ body.host-remote .host-controls {
   color: var(--warn);
 }
 
-/* Update banner: a non-intrusive strip above the alerts panel that surfaces an
-   available release. Update triggers the in-dashboard self-update; × dismisses
-   the notice for that version (remembered client-side so it doesn't nag). */
+/* Anchor the update notice above the navigation without resizing the pager. */
 .update-panel {
+  position: absolute;
+  z-index: 30;
+  inset-inline-end: 0;
+  bottom: calc(100% + 8px);
+  width: min(100%, 28rem);
+  max-height: 45svh;
+  overflow-y: auto;
+  margin: 0;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
   border-color: #2f4f7a;
   background: #0f1620;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 45%);
 }
 
 /* An explicit `display` beats the `hidden` attribute's UA `display: none`, so
@@ -1951,6 +2004,7 @@ body.host-remote .host-controls {
   background: var(--accent);
   color: #050709;
   border-radius: 6px;
+  min-height: 36px;
   padding: 4px 10px;
   font: inherit;
   font-weight: 600;
@@ -1974,6 +2028,8 @@ body.host-remote .host-controls {
   color: var(--muted);
   border-radius: 6px;
   font-size: 1rem;
+  min-width: 36px;
+  min-height: 36px;
   line-height: 1;
   padding: 2px 8px;
   cursor: pointer;
@@ -1985,11 +2041,7 @@ body.host-remote .host-controls {
   outline-offset: 2px;
 }
 
-.update-panel.update-applying .update-actions {
-  display: none;
-}
-
-/* App details page (third pager page): a Task-Manager + nvitop hybrid table. */
+/* App details: a Task Manager + nvitop hybrid table. */
 .processes-panel {
   display: flex;
   flex-direction: column;
@@ -2321,8 +2373,12 @@ body.host-remote .host-controls {
     min-height: 0;
   }
 
-  .page-dots {
+  .page-nav {
     margin: 2px 0;
+  }
+
+  .page-link {
+    min-height: 28px;
   }
 
   .gauge-grid {
@@ -2843,7 +2899,7 @@ body.host-remote .host-controls {
   user-select: all;
 }
 
-/* "Paired devices" on the More status page. */
+/* "Paired devices" on the Connected devices page. */
 .paired-row {
   display: flex;
   align-items: center;

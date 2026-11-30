@@ -190,6 +190,7 @@ type quotaStateDoc struct {
 	Version int                `json:"version"`
 	Claude  quotaProviderState `json:"claude"`
 	Codex   quotaProviderState `json:"codex"`
+	Gemini  quotaProviderState `json:"gemini,omitempty"`
 }
 
 // quotaStateStore holds both pollers' state and writes it to one file. A nil
@@ -222,6 +223,7 @@ func newQuotaStateStore(dir string) (*quotaStateStore, error) {
 	doc.Version = 1
 	doc.Claude = sanitizeQuotaProviderState(doc.Claude)
 	doc.Codex = sanitizeQuotaProviderState(doc.Codex)
+	doc.Gemini = sanitizeQuotaProviderState(doc.Gemini)
 	store.doc = doc
 	return store, nil
 }
@@ -269,6 +271,15 @@ func (s *quotaStateStore) Codex() quotaProviderState {
 	return copyQuotaProviderState(s.doc.Codex)
 }
 
+func (s *quotaStateStore) Gemini() quotaProviderState {
+	if s == nil {
+		return quotaProviderState{}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return copyQuotaProviderState(s.doc.Gemini)
+}
+
 func (s *quotaStateStore) SetClaude(state quotaProviderState) error {
 	if s == nil {
 		return nil
@@ -286,6 +297,16 @@ func (s *quotaStateStore) SetCodex(state quotaProviderState) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.doc.Codex = copyQuotaProviderState(state)
+	return s.saveLocked()
+}
+
+func (s *quotaStateStore) SetGemini(state quotaProviderState) error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.doc.Gemini = copyQuotaProviderState(state)
 	return s.saveLocked()
 }
 

@@ -141,6 +141,11 @@ const state = {
   codexUsageInFlight: false,
   codexUsagePayload: null,
   codexUsageReceivedAtMS: 0,
+  // Gemini CLI usage has its own capability latch for mixed-version agents.
+  geminiUsageSupported: true,
+  geminiUsageInFlight: false,
+  geminiUsagePayload: null,
+  geminiUsageReceivedAtMS: 0,
   // Host switching. hostID "" is the agent that served this app (plain /api/*
   // routes); any other id is a peer that agent relays to through
   // /api/hosts/<id>/*. hostGeneration bumps on every switch, so a response
@@ -175,7 +180,7 @@ const state = {
 
 const refreshOptionsMS = [250, 500, 1000, 2000];
 const panelOptions = ["all", "performance", "storage", "network", "sensors", "gpu"];
-const dashboardBuild = "sysmon-static-v181";
+const dashboardBuild = "sysmon-static-v182";
 const netRingReferenceBytesPerSecond = 125000000;
 const netRingWarnPercent = 90;
 // clockRingReferenceMHz is the fallback ceiling for the CPU inner ring when the
@@ -287,13 +292,8 @@ const commitCriticalPercent = 90;
 const stallSomeHighPercent = 10;
 const stallFullCriticalPercent = 10;
 const memoryPressureLevels = ["low", "high", "critical"];
-// Index of the "More status" page, which owns the Alerts + Storage + Issues
-// panels. Never conditional (only the AI usage page is), so a static index
-// is safe here -- pagerGoTo still resolves it through the VISIBLE dot set.
-const statusPageIndex = 1;
 const sparklineSampleLimit = 24;
-// The history panel on the "More status" page: 15 minutes as 90 bars of two
-// 5 s buckets each. Each bar is the peak inside it, like the buckets.
+// History shows 15 minutes as 90 bars of two 5 s buckets each.
 const historyPanelSlots = 90;
 const historyPanelSpan = 2;
 const historyKeys = ["cpu", "mem", "gpu", "net_rx", "net_tx", "disk"];
@@ -306,19 +306,7 @@ const localHostID = "local";
 const hostsScanRetryMS = 2500;
 const osLabels = { windows: "Windows", linux: "Linux", darwin: "macOS" };
 
-// Set by setupPager so content re-renders (e.g. the Issues list growing) can ask
-// the pager to re-measure the active page and resize to fit it.
-let pagerSyncHeight = null;
-
-// Set by setupPager so a render that flips a conditional page's `hidden` (the
-// AI usage page appears/disappears with its provider data) can ask the pager to
-// re-derive the visible page set: re-clamp activePage into range, restyle the
-// dots, and re-measure. Reads derive from `hidden`; only activePage and the
-// scroll offset need the imperative re-clamp.
 let pagerRefresh = null;
-
-// Set by setupPager so a control outside the pager (the alerts chip) can swipe
-// to a page without duplicating the dot handler's visible-index resolution.
 let pagerGoTo = null;
 
 // Per-process "App details" page UI state. Client-only -- not persisted
@@ -431,6 +419,12 @@ document.addEventListener("DOMContentLoaded", () => {
   $("alertsChip").addEventListener("click", showAlertDetails);
   $("updateApplyBtn").addEventListener("click", sendUpdate);
   $("updateDismissBtn").addEventListener("click", dismissUpdate);
+  $("updatePanel").addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      dismissUpdate();
+    }
+  });
   $("issuesPanel").addEventListener("click", toggleIssuesPanel);
   $("issuesPanel").addEventListener("keydown", handleIssuesPanelKeydown);
   $("processesViewApps").addEventListener("click", () => setProcessesView("apps"));
@@ -486,11 +480,12 @@ document.addEventListener("DOMContentLoaded", () => {
   const pairingKnown = Promise.resolve(fetchPairingState());
   fetchSettings();
   fetchStatus();
-  // One quota fetch at load reveals (or hides) the fourth page; afterwards the
+  // One quota fetch at load reveals (or hides) the AI usage page; afterwards the
   // existing 60 s status tick refreshes it. No interval of its own -- quota
   // moves on a minutes cadence and the verifier pins the interval inventory.
   fetchQuota();
   fetchCodexUsage();
+  fetchGeminiUsage();
   fetchHosts();
   syncVisibleTimers();
   fetchMetrics();
@@ -503,175 +498,67 @@ document.addEventListener("DOMContentLoaded", () => {
   window.sysmonDashboardStarted = true;
 });
 
-// setupPager wires the iOS StandBy-style horizontal pager: native CSS scroll-snap
-// does the swiping, this only keeps the page dots in sync and lets a dot tap jump
-// to its page. Every scroll API is feature-guarded so the headless verifier (whose
-// mock DOM has no scroll geometry) is a no-op rather than a crash.
-//
-// The page set is CONDITIONAL: the fourth page (AI usage) and its dot carry
-// `hidden` until either usage endpoint reports a configured provider, so every
-// read here derives
-// from the currently-visible dots/pages rather than a cached count. Two reasons
-// this is not optional: when a page disappears while the user is standing on it,
-// activePage would stay out of range and a hidden dot would keep
-// aria-current="true"; and resolving dot taps by position (indexOf in the visible
-// list, not the static array index) keeps the mapping correct if a page other
-// than the last ever becomes conditional too.
+// Native scroll snap handles swiping. The navigation associates each button
+// with a page by ID, so adding or hiding a page cannot shift its destination.
 function setupPager() {
   const pager = $("pager");
-  const dots = [$("pageDot0"), $("pageDot1"), $("pageDot2"), $("pageDot3")];
-  if (!pager || dots.some((dot) => !dot)) {
-    return;
+  const entries = Array.from(document.querySelectorAll("#pageNav [aria-controls]"), (button) => ({
+    button,
+    page: $(button.getAttribute("aria-controls")),
+  }));
+  const visibleEntries = () => entries.filter(({ button }) => !button.hidden);
+  let active = null;
+
+  function activate(entry) {
+    if (!entry || active === entry) return;
+    active = entry;
+    for (const item of entries) {
+      const current = item === active;
+      item.button.classList.toggle("active", current);
+      item.button.setAttribute("aria-current", current ? "page" : "false");
+      item.page.inert = !current;
+    }
+    active.page.scrollTop = 0;
   }
-  // querySelectorAll is feature-guarded so the headless verifier's id-only DOM
-  // mock yields an empty list (syncHeight then no-ops) instead of throwing.
-  const pages =
-    typeof pager.querySelectorAll === "function"
-      ? Array.from(pager.querySelectorAll(".page"))
-      : [];
-  let activePage = 0;
 
-  // The visible page set, derived from `hidden` on every call.
-  const shownDots = () => dots.filter((dot) => !dot.hidden);
-  const shownPages = () => pages.filter((page) => !page.hidden);
-
-  // Landscape kiosk mode (CSS `@media (orientation: landscape) and
-  // (max-height: 500px)`) deliberately flexes the pager to fill the viewport
-  // height, so leave its height to CSS there and only pin a height in the
-  // portrait/desktop layout.
-  const landscapeQuery =
-    typeof window.matchMedia === "function"
-      ? window.matchMedia("(orientation: landscape) and (max-height: 500px)")
-      : null;
-
-  // Per-page scrolling: each .page now owns its own vertical scroller (CSS
-  // height: 100% + overflow-y: auto on a bounded pager), so the pager no longer
-  // needs its height pinned to the active page. Kept as a no-op stub because
-  // the render paths still call syncPagerAfterRender() and the layout-less
-  // verifier DOM must not touch geometry APIs. Guarded for that mock regardless.
-  const syncHeight = () => {
-    if (!pages.length || typeof pager.getBoundingClientRect !== "function") {
-      return;
-    }
-  };
-  pagerSyncHeight = syncHeight;
-
-  // Restyles every dot against the current visible set. A hidden dot never
-  // carries active/aria-current -- otherwise the page-disappeared-under-me case
-  // would leave a hidden dot claiming to be the current page.
-  const syncDots = () => {
-    const visible = shownDots();
-    dots.forEach((dot) => {
-      const index = visible.indexOf(dot);
-      const on = index !== -1 && index === activePage;
-      dot.classList.toggle("active", on);
-      dot.setAttribute("aria-current", on ? "true" : "false");
-    });
-  };
-
-  const setActive = (index) => {
-    const clamped = Math.max(0, Math.min(shownDots().length - 1, index));
-    if (clamped === activePage) {
-      return;
-    }
-    activePage = clamped;
-    syncDots();
-    // Reset the incoming page's vertical scroll to the top so swiping back from
-    // a scrolled-down page lands at the top instead of inheriting a stale
-    // scrollTop. Feature-guarded for the layout-less verifier DOM.
-    const incoming = shownPages()[clamped];
-    if (incoming && typeof incoming.scrollTop === "number") {
-      incoming.scrollTop = 0;
-    }
-  };
-
-  // Re-derive the page set after a conditional page's `hidden` flips.
-  // setActive(activePage) re-clamps into the new visible range (and early-
-  // returns when the index still holds, which is why syncDots runs afterwards
-  // too -- un-hiding a page while already on page 0 must still style the new
-  // dot). The scroll snap keeps the pager honest when a page appears/disappears
-  // before the active one.
-  let shownCount = shownDots().length;
-  pagerRefresh = () => {
-    const count = shownDots().length;
-    const changed = count !== shownCount;
-    shownCount = count;
-    setActive(activePage);
-    syncDots();
-    // Re-anchor the scroll ONLY when the visible set actually changed. This
-    // hook runs on every quota render, i.e. once per 60 s status tick, and an
-    // unconditional scrollTo there yanks a user who is mid-swipe back to the
-    // snapped position once a minute.
-    if (changed) {
-      const width = pager.clientWidth || 0;
-      if (typeof pager.scrollTo === "function") {
-        pager.scrollTo({ left: width * activePage });
-      } else {
-        pager.scrollLeft = width * activePage;
-      }
-    }
-    syncHeight();
-  };
-
-  // Re-measure once the horizontal swipe settles rather than mid-scroll, so a
-  // taller incoming page only grows the pager after it has snapped into place
-  // (the swipe itself stays at the outgoing page's height and looks smooth).
-  let settleTimer = null;
-  pager.addEventListener("scroll", () => {
-    const width = pager.clientWidth || 0;
-    if (width > 0) {
-      // scrollLeft is a position among the VISIBLE pages (hidden pages take
-      // no space), so the index here is the visible-page index.
-      setActive(Math.round((pager.scrollLeft || 0) / width));
-    }
-    if (settleTimer) {
-      clearTimeout(settleTimer);
-    }
-    settleTimer = setTimeout(syncHeight, 90);
-  });
-
-  // Extracted from the dot click handler so the alerts chip navigates through
-  // the exact same path: resolve by position in the VISIBLE list (hidden pages
-  // take no layout space), smooth-scroll, restyle the dots, re-measure.
-  const goToDot = (dot) => {
-    const visibleIndex = shownDots().indexOf(dot);
-    if (visibleIndex === -1) {
-      return;
-    }
-    const width = pager.clientWidth || 0;
+  function scrollToPage(index, behavior = "auto") {
+    const left = pager.clientWidth * index;
     if (typeof pager.scrollTo === "function") {
-      pager.scrollTo({ left: width * visibleIndex, behavior: "smooth" });
+      pager.scrollTo({ left, behavior });
     } else {
-      pager.scrollLeft = width * visibleIndex;
-    }
-    setActive(visibleIndex);
-    syncHeight();
-  };
-
-  dots.forEach((dot) => {
-    dot.addEventListener("click", () => goToDot(dot));
-  });
-
-  pagerGoTo = (index) => {
-    const dot = dots[index];
-    if (dot && !dot.hidden) {
-      goToDot(dot);
-    }
-  };
-
-  if (landscapeQuery) {
-    const onModeChange = () => syncHeight();
-    if (typeof landscapeQuery.addEventListener === "function") {
-      landscapeQuery.addEventListener("change", onModeChange);
-    } else if (typeof landscapeQuery.addListener === "function") {
-      landscapeQuery.addListener(onModeChange);
+      pager.scrollLeft = left;
+      activate(visibleEntries()[index]);
     }
   }
 
-  window.addEventListener("resize", syncHeight);
-  window.addEventListener("orientationchange", syncHeight);
-  syncDots();
-  syncHeight();
+  pagerGoTo = (pageID) => {
+    const index = visibleEntries().findIndex(({ page }) => page.id === pageID);
+    if (index !== -1) scrollToPage(index);
+  };
+
+  for (const { button, page } of entries) {
+    button.addEventListener("click", () => pagerGoTo(page.id));
+  }
+  pager.addEventListener("scroll", () => {
+    if (pager.clientWidth > 0) {
+      const visible = visibleEntries();
+      const index = Math.round(pager.scrollLeft / pager.clientWidth);
+      activate(visible[Math.max(0, Math.min(visible.length - 1, index))]);
+    }
+  });
+
+  let count = visibleEntries().length;
+  activate(visibleEntries()[0]);
+  pagerRefresh = () => {
+    const visible = visibleEntries();
+    if (visible.length === count) return;
+    count = visible.length;
+    // Keep the active page when possible. If the AI page disappears while
+    // it's open, select the last available page.
+    const index = visible.includes(active) ? visible.indexOf(active) : count - 1;
+    activate(visible[index]);
+    if (index >= 0) scrollToPage(index, "instant");
+  };
 }
 
 // iOS Home Screen apps with a black-translucent status bar report innerHeight
@@ -828,6 +715,7 @@ function scheduleStatusPolling() {
       // host has reported itself unconfigured.
       fetchQuota();
       fetchCodexUsage();
+      fetchGeminiUsage();
       // The host list rides the same tick. The agent answers from its cache
       // and rescans in the background only once the list is minutes old.
       fetchHosts();
@@ -953,6 +841,7 @@ function refreshVisibleDashboard() {
   // age the agent measured at that long-past fetch.
   fetchQuota();
   fetchCodexUsage();
+  fetchGeminiUsage();
   // The agent kept sampling while this app was in the background; its history
   // is the only record of what happened meanwhile.
   fetchHistory();
@@ -1576,6 +1465,14 @@ function hideUpdatePanel() {
   }
   panel.hidden = true;
   panel.classList.remove("update-applying", "update-error");
+  $("updateAnnouncement").textContent = "";
+}
+
+function setUpdateMessage(message) {
+  const text = $("updateText");
+  const announcement = $("updateAnnouncement");
+  if (text.textContent !== message) text.textContent = message;
+  if (announcement.textContent !== message) announcement.textContent = message;
 }
 
 // --- Host switching --------------------------------------------------------
@@ -1810,6 +1707,7 @@ function selectHost(id, options = {}) {
   fetchStatus();
   fetchQuota();
   fetchCodexUsage();
+  fetchGeminiUsage();
   fetchMetrics();
   fetchHistory();
 }
@@ -1835,11 +1733,14 @@ function resetHostView() {
   state.quotaInFlight = false;
   state.codexUsageSupported = true;
   state.codexUsageInFlight = false;
+  state.geminiUsageSupported = true;
+  state.geminiUsageInFlight = false;
   state.historySupported = true;
   state.historyInFlight = false;
   state.historyPoints = [];
   renderQuota({ configured: false, source: "none", rows: [] });
   renderCodexUsage({ configured: false, source: "none", rows: [], token_days: [] });
+  renderGeminiUsage({ configured: false, source: "none", rows: [], token_days: [] });
   renderAgentVersion(null);
   renderBuildToken(null);
   disarmControl();
@@ -2220,12 +2121,9 @@ function isDevBuild() {
   return state.agentChannel === "dev";
 }
 
-// renderUpdatePanel surfaces a non-intrusive banner when /api/status reports an
-// update available. The banner says "vX.Y.Z available - Update" and is dismissed
-// per-version (remembered in localStorage so it does not nag every load). Where
-// the dashboard cannot install it (Linux before `sysmon-agent -update-setup`)
-// the banner shows the agent's update_command instead of the button; with no
-// command either (a console run) it stays hidden.
+// Show the update notice as soon as /api/status reports a release the user can
+// install. Dismissals are stored per version. Hosts without in-dashboard
+// installation can supply a manual command.
 function renderUpdatePanel(status) {
   const panel = $("updatePanel");
   if (!panel) {
@@ -2234,8 +2132,7 @@ function renderUpdatePanel(status) {
   // A dev build never self-updates, so it gets no update UI at all — not a
   // banner, not an error. The "dev" build badge is the explanation.
   if (isDevBuild()) {
-    panel.hidden = true;
-    panel.classList.remove("update-applying", "update-error");
+    hideUpdatePanel();
     state.updateAvailable = false;
     return;
   }
@@ -2247,7 +2144,6 @@ function renderUpdatePanel(status) {
   state.updateURL = String(update.url || "");
 
   panel.classList.remove("update-applying", "update-error");
-  const text = $("updateText");
   const applyBtn = $("updateApplyBtn");
   const commandEl = $("updateCommand");
   if (commandEl) commandEl.hidden = true;
@@ -2283,7 +2179,8 @@ function renderUpdatePanel(status) {
 
   if (state.updateApplying) {
     panel.hidden = false;
-    text.textContent = `Updating to ${latest} - the dashboard will reload automatically.`;
+    const message = latest ? `Updating to ${latest}.` : "Updating Sysmon.";
+    setUpdateMessage(`${message} The dashboard will reload automatically.`);
     panel.classList.add("update-applying");
     // Only the apply button is disabled. The dismiss × stays live: if the agent
     // never comes back, this box is the user's only way out of it.
@@ -2296,7 +2193,7 @@ function renderUpdatePanel(status) {
   const command = String(status?.update_command || "").trim();
   const dismissed = latest !== "" && readStoredBoolean(updateDismissedKeyPrefix + latest);
   if (!available || (!supported && command === "") || dismissed) {
-    panel.hidden = true;
+    hideUpdatePanel();
     if (applyBtn) applyBtn.disabled = false;
     return;
   }
@@ -2304,7 +2201,7 @@ function renderUpdatePanel(status) {
   panel.hidden = false;
   if (applyBtn) applyBtn.disabled = false;
   if (!supported) {
-    text.textContent = `${latest} available - run on the host:`;
+    setUpdateMessage(`Sysmon ${latest} is available. Run this command on the host.`);
     if (commandEl) {
       commandEl.textContent = command;
       commandEl.hidden = false;
@@ -2312,7 +2209,7 @@ function renderUpdatePanel(status) {
     if (applyBtn) applyBtn.hidden = true;
     return;
   }
-  text.textContent = `${latest} available - Update`;
+  setUpdateMessage(`Sysmon ${latest} is available.`);
 }
 
 // sendUpdate triggers the in-dashboard self-update: POST /api/update with an
@@ -2440,7 +2337,7 @@ function showUpdateError(decision, status) {
   // but keep the suppression here too so no code path can surface an update
   // failure on a build that was never going to update.
   if (isDevBuild()) {
-    panel.hidden = true;
+    hideUpdatePanel();
     return;
   }
   panel.hidden = false;
@@ -2450,7 +2347,7 @@ function showUpdateError(decision, status) {
   const reason = String(decision?.error || `HTTP ${status || "?"}`).trim();
   const latest = state.updateLatestVersion || decision?.latest_version || "";
   const prefix = latest ? `${latest} update failed: ` : "Update failed: ";
-  $("updateText").textContent = prefix + reason;
+  setUpdateMessage(prefix + reason);
   const applyBtn = $("updateApplyBtn");
   if (applyBtn) {
     applyBtn.disabled = false;
@@ -2469,11 +2366,7 @@ function dismissUpdate() {
   // on every call and the × does nothing — leaving an unclosable panel if the
   // agent never comes back from a swap.
   endUpdateApplying();
-  const panel = $("updatePanel");
-  if (panel) {
-    panel.hidden = true;
-    panel.classList.remove("update-applying", "update-error");
-  }
+  hideUpdatePanel();
   const applyBtn = $("updateApplyBtn");
   if (applyBtn) applyBtn.disabled = false;
   state.updateAvailable = false;
@@ -2828,7 +2721,7 @@ function render(metrics) {
   renderDocker(metrics.docker);
 }
 
-// renderGPUEngines lists the primary GPU's engines on the "More status" page
+// renderGPUEngines lists the primary GPU's engines on the Status page
 // (gpu_engines.go): which part of the GPU is busy, which the single usage
 // figure on the card cannot say. Windows reports every engine; Linux NVIDIA
 // reports the video encoder and decoder. Hidden when the host reports none.
@@ -2841,14 +2734,10 @@ function renderGPUEngines(gpu) {
     return;
   }
   const engines = Array.isArray(gpu?.engines) ? gpu.engines.filter((engine) => nonEmptyText(engine?.name)) : [];
-  const wasHidden = panel.hidden;
   panel.hidden = engines.length === 0;
   list.textContent = "";
   if (engines.length === 0) {
     summary.textContent = "--";
-    if (!wasHidden) {
-      syncPagerAfterRender();
-    }
     return;
   }
   summary.textContent = nonEmptyText(gpu.name) || "GPU";
@@ -2875,12 +2764,9 @@ function renderGPUEngines(gpu) {
     row.append(name, bar, value);
     list.append(row);
   }
-  if (wasHidden) {
-    syncPagerAfterRender();
-  }
 }
 
-// renderDocker lists the host's Docker containers on the "More status" page
+// renderDocker lists the host's Docker containers on the Status page
 // (docker.go, the agent's -docker). Hidden when the agent does not read
 // Docker. The list changes once per agent pass (every 15 s), so the rows are
 // rebuilt only when the pass or the CPU threshold changes, not every frame.
@@ -2891,16 +2777,12 @@ function renderDocker(docker) {
   if (!panel || !list || !summary) {
     return;
   }
-  const wasHidden = panel.hidden;
   if (!docker || typeof docker !== "object") {
     panel.hidden = true;
     if (panel.dataset.docker) {
       delete panel.dataset.docker;
       list.textContent = "";
       summary.textContent = "--";
-    }
-    if (!wasHidden) {
-      syncPagerAfterRender();
     }
     return;
   }
@@ -2918,7 +2800,6 @@ function renderDocker(docker) {
     note.className = "storage-note";
     note.textContent = nonEmptyText(docker.error) || "Docker is unavailable";
     list.append(note);
-    syncPagerAfterRender();
     return;
   }
   const total = Number(docker.total) || 0;
@@ -2946,7 +2827,6 @@ function renderDocker(docker) {
     none.textContent = "No containers";
     list.append(none);
   }
-  syncPagerAfterRender();
 }
 
 function dockerRow(container, warn) {
@@ -3029,12 +2909,15 @@ function netRingPercent(bytesPerSecond) {
 function setNetGauge(net) {
   const gauge = $("netGauge");
   const value = $("netValue");
+  const unit = $("netUnit");
+  const upload = $("netSub");
   if (!net.available) {
     gauge.classList.add("unavailable", "hide-inner");
     gauge.style.setProperty("--p", 100);
     gauge.style.setProperty("--c", "#394656");
     value.textContent = "NA";
-    setGaugeSub("netSub", "--");
+    unit.hidden = true;
+    upload.textContent = "--";
     return;
   }
   gauge.classList.remove("unavailable");
@@ -3044,12 +2927,22 @@ function setNetGauge(net) {
   gauge.style.setProperty("--c", colorFor(down, netRingWarnPercent));
   setInnerRing("netGauge", { available: true, value: up, color: colorFor(up, netRingWarnPercent) });
   const download = rateParts(net.rx);
-  const unit = document.createElement("span");
-  unit.className = "gauge-unit";
-  unit.textContent = `${download.unit}/s`;
-  value.textContent = `↓${download.number}`;
-  value.append(unit);
-  setGaugeSub("netSub", `↑${formatRateCompact(net.tx)}/s`);
+  const uploadRate = rateParts(net.tx);
+  const downloadUnit = `↓ ${download.unit}/s`;
+  if (unit.textContent !== downloadUnit) unit.textContent = downloadUnit;
+  unit.hidden = false;
+  if (value.textContent !== download.number) value.textContent = download.number;
+  const uploadText = `↑${uploadRate.number}${uploadRate.unit}/s`;
+  if (upload.textContent !== uploadText) {
+    const direction = document.createElement("span");
+    direction.className = "net-rate-unit";
+    direction.textContent = "↑";
+    const uploadUnit = document.createElement("span");
+    uploadUnit.className = "net-rate-unit";
+    uploadUnit.textContent = `${uploadRate.unit}/s`;
+    upload.textContent = "";
+    upload.append(direction, uploadRate.number, uploadUnit);
+  }
 }
 
 // setInnerRing drives the inner conic ring of a double gauge. Pass a ring with
@@ -3248,7 +3141,6 @@ function renderIssuesPanel() {
   list.textContent = "";
   if (messages.length === 0) {
     summary.textContent = "--";
-    syncPagerAfterRender();
     return;
   }
 
@@ -3259,27 +3151,6 @@ function renderIssuesPanel() {
   }
   if (!state.issuesExpanded && messages.length > collapsedIssueLimit) {
     list.append(issueRow(`${messages.length - collapsedIssueLimit} more`));
-  }
-  syncPagerAfterRender();
-}
-
-// renderIssuesPanel changes the height of the second pager page (the issue list
-// grows/shrinks, or expands on tap), so let the pager re-measure and resize to
-// the active page. No-op until setupPager has run / in the layout-less verifier.
-function syncPagerAfterRender() {
-  if (typeof pagerSyncHeight === "function") {
-    pagerSyncHeight();
-  }
-}
-
-// refreshPagerPages re-derives the pager's visible page set after a render
-// flips a conditional page's `hidden` (the AI usage page). Reads derive
-// from `hidden`; only activePage and the scroll offset are imperatively
-// re-clamped, inside the hook setupPager installs. No-op until setupPager has
-// run / in the layout-less verifier.
-function refreshPagerPages() {
-  if (typeof pagerRefresh === "function") {
-    pagerRefresh();
   }
 }
 
@@ -3301,7 +3172,6 @@ function renderMetricAlerts(metrics) {
     summary.textContent = "--";
     syncAlertsChip(messages);
     syncStatusPageEmpty();
-    syncPagerAfterRender();
     return;
   }
 
@@ -3315,7 +3185,6 @@ function renderMetricAlerts(metrics) {
   }
   syncAlertsChip(messages);
   syncStatusPageEmpty();
-  syncPagerAfterRender();
 }
 
 // metricAlertMessages collects the threshold breaches the alerts panel surfaces.
@@ -3680,14 +3549,13 @@ function renderMetricAlertsFromMessages(messages) {
   }
   syncAlertsChip(messages);
   syncStatusPageEmpty();
-  syncPagerAfterRender();
 }
 
 // showAlertDetails swipes to the page that owns the Alerts panel. No
 // stopPropagation needed: the alert chip is a separate button above the
 // full-header refresh target, so refreshing never handles this tap.
 function showAlertDetails() {
-  goToPage(statusPageIndex);
+  pagerGoTo?.("statusPage");
 }
 
 // syncAlertsChip keeps the one globally-visible trace of an alert in sync. The
@@ -3704,7 +3572,7 @@ function syncAlertsChip(messages) {
 }
 
 // syncStatusPageEmpty shows the "All clear" placeholder only when BOTH lists on
-// the "More status" page are empty. The empty state used to key off the issue
+// the Status page are empty. The empty state used to key off the issue
 // list alone, which was correct while alerts lived on the shell chrome; left
 // that way, a host with a hot drive and no collector issues would render
 // "All clear" directly beneath a red alert list.
@@ -3712,15 +3580,6 @@ function syncStatusPageEmpty() {
   const empty = $("issuesEmpty");
   if (empty) {
     empty.hidden = state.issueMessages.length !== 0 || state.alertMessages.length !== 0;
-  }
-}
-
-// goToPage swipes the pager to a page from outside it (the alerts chip). No-op
-// until setupPager has run / in the layout-less verifier, where pagerGoTo stays
-// null -- so a chip click there must resolve without throwing.
-function goToPage(index) {
-  if (typeof pagerGoTo === "function") {
-    pagerGoTo(index);
   }
 }
 
@@ -3954,7 +3813,7 @@ function diskActivityPercent(bytesPerSecond) {
   return clamp((Math.log10(1 + value / 1000) / 6) * 100, 0, 100);
 }
 
-// renderHistoryPanel draws the last 15 minutes on the "More status" page: one
+// renderHistoryPanel draws the last 15 minutes on the History page: one
 // strip per metric with the window's peak beside it. Hidden until the agent
 // (or the live stream) has produced a single bucket.
 function renderHistoryPanel(endBucket) {
@@ -3965,14 +3824,10 @@ function renderHistoryPanel(endBucket) {
     return;
   }
   const points = state.historyPoints;
-  const wasHidden = panel.hidden;
   panel.hidden = points.length === 0;
   list.textContent = "";
   if (points.length === 0) {
     summary.textContent = "--";
-    if (!wasHidden) {
-      syncPagerAfterRender();
-    }
     return;
   }
   const coveredMS = points[points.length - 1].t - points[0].t + state.historyStepMS;
@@ -4004,9 +3859,6 @@ function renderHistoryPanel(endBucket) {
     peakText.textContent = windowPeak === null ? "--" : row.format(windowPeak);
     element.append(label, strip, peakText);
     list.append(element);
-  }
-  if (wasHidden) {
-    syncPagerAfterRender();
   }
 }
 
@@ -4209,9 +4061,7 @@ function formatPressure(value) {
 // renderApps drives the App details page: the Apps view (processes grouped by
 // executable) and the Processes view (one row per PID), each with a client-side
 // re-sort. It degrades to a graceful message when the platform cannot enumerate
-// processes; unavailable per-field cells render as an em dash. No inner
-// scrollbar -- the page grows with its rows and the pager re-measures the
-// active page height afterward.
+// processes; unavailable per-field cells render as an em dash.
 function renderApps(processes) {
   const body = $("processesBody");
   const summary = $("processesSummary");
@@ -4227,7 +4077,6 @@ function renderApps(processes) {
       panel.classList.add("processes-unavailable");
     }
     body.append(processesMessage(processes?.error ? processes.error : "process metrics unavailable"));
-    syncPagerAfterRender();
     return;
   }
   if (panel) {
@@ -4238,7 +4087,6 @@ function renderApps(processes) {
   const rows = appsView === "processes" ? processes.processes || [] : processes.apps || [];
   if (rows.length === 0) {
     body.append(processesMessage("no processes reported"));
-    syncPagerAfterRender();
     return;
   }
   gpuColumnPercent = rows.some((row) => numberMetric(row.gpu_percent).available);
@@ -4247,7 +4095,6 @@ function renderApps(processes) {
   for (const row of sorted) {
     body.append(processRow(row, appsView));
   }
-  syncPagerAfterRender();
 }
 
 // setProcessesView toggles the Apps/Processes view and re-renders from the last
@@ -4269,7 +4116,7 @@ function setProcessesView(view) {
   renderApps(lastProcessSet());
 }
 
-// renderStorage drives the per-drive storage panel on page 2: one row per
+// renderStorage drives the per-drive Storage page: one row per
 // physical device with model/name/size + temperature up top, a horizontal fill
 // bar (coloured by the disk_warn threshold), and used/total + mountpoints below.
 // A drive with no mounted filesystem (e.g. an unmounted NTFS drive) renders its
@@ -4286,7 +4133,6 @@ function renderStorage(storage) {
   if (!storage || !storage.available || !Array.isArray(storage.devices) || storage.devices.length === 0) {
     panel.hidden = true;
     summary.textContent = "--";
-    syncPagerAfterRender();
     return;
   }
   panel.hidden = false;
@@ -4296,7 +4142,6 @@ function renderStorage(storage) {
   for (const device of storage.devices) {
     list.append(storageRow(device, diskWarn, tempWarn));
   }
-  syncPagerAfterRender();
 }
 
 // storageThroughput sums every drive's read+write rate, matching the agent's
@@ -4421,7 +4266,7 @@ function storageFootLeft(device, cap) {
   return "";
 }
 
-// fetchQuota refreshes the Claude provider on the fourth swipe page from
+// fetchQuota refreshes the Claude provider on the AI usage page from
 // /api/quota. It deliberately owns NO timer of its own: one fetch at load, then
 // the existing 60 s status tick. A definitive "not configured" (configured:false
 // or 404 from an older agent) latches quotaSupported off so an unconfigured
@@ -4507,9 +4352,86 @@ async function fetchCodexUsage() {
   }
 }
 
-// renderQuota and renderCodexUsage update one provider at a time, then derive
-// page visibility from both provider sections. The static page remains visible
-// whenever either local tool is configured.
+// fetchGeminiUsage reads the Gemini CLI usage endpoint on the same cadence as
+// Claude quota and Codex usage. It owns no timer and latches independently so
+// older agents keep serving the providers they support without 404 churn.
+async function fetchGeminiUsage() {
+  if (!state.geminiUsageSupported || state.geminiUsageInFlight) {
+    return;
+  }
+  state.geminiUsageInFlight = true;
+  const generation = state.hostGeneration;
+  try {
+    const response = await fetchWithTimeout(hostAPIPath("gemini-usage"), { cache: "no-store" }, auxiliaryTimeoutMS);
+    if (!isCurrentHost(generation)) {
+      return;
+    }
+    if (!response.ok) {
+      if (response.status === 404) {
+        state.geminiUsageSupported = false;
+        renderGeminiUsage({ configured: false, source: "none", rows: [], token_days: [] });
+      }
+      return;
+    }
+    const payload = await response.json();
+    if (!isCurrentHost(generation)) {
+      return;
+    }
+    if (!payload || payload.configured !== true) {
+      state.geminiUsageSupported = false;
+    }
+    renderGeminiUsage(payload || {});
+  } catch {
+    // Preserve the last good rendering and retry on the next status tick.
+  } finally {
+    if (isCurrentHost(generation)) {
+      state.geminiUsageInFlight = false;
+    }
+  }
+}
+
+const usageProviderMeta = {
+  claude: {
+    label: "Claude",
+    sectionID: "claudeUsage",
+    listID: "quotaList",
+    summaryID: "quotaSummary",
+    footerID: "quotaFooter",
+    emptyID: "quotaEmpty",
+    chartID: "claudeTokenChart",
+    totalID: "claudeTokenTotal",
+    payloadKey: "quotaPayload",
+    receivedKey: "quotaReceivedAtMS",
+  },
+  codex: {
+    label: "Codex",
+    sectionID: "codexUsage",
+    listID: "codexQuotaList",
+    summaryID: "codexQuotaSummary",
+    footerID: "codexQuotaFooter",
+    emptyID: "codexQuotaEmpty",
+    chartID: "codexTokenChart",
+    totalID: "codexTokenTotal",
+    payloadKey: "codexUsagePayload",
+    receivedKey: "codexUsageReceivedAtMS",
+  },
+  gemini: {
+    label: "Gemini",
+    sectionID: "geminiUsage",
+    listID: "geminiQuotaList",
+    summaryID: "geminiQuotaSummary",
+    footerID: "geminiQuotaFooter",
+    emptyID: "geminiQuotaEmpty",
+    chartID: "geminiTokenChart",
+    totalID: "geminiTokenTotal",
+    payloadKey: "geminiUsagePayload",
+    receivedKey: "geminiUsageReceivedAtMS",
+  },
+};
+
+// renderQuota, renderCodexUsage, and renderGeminiUsage update one provider at a
+// time, then derive page visibility from all provider sections. The static page
+// remains visible whenever any local tool is configured.
 function renderQuota(payload) {
   state.quotaPayload = payload || {};
   state.quotaReceivedAtMS = nowMS();
@@ -4524,22 +4446,29 @@ function renderCodexUsage(payload) {
   refreshUsagePageVisibility();
 }
 
+function renderGeminiUsage(payload) {
+  state.geminiUsagePayload = payload || {};
+  state.geminiUsageReceivedAtMS = nowMS();
+  renderUsageProvider("gemini", state.geminiUsagePayload);
+  refreshUsagePageVisibility();
+}
+
 // refreshUsageFreshness updates the footers and quota windows from the payloads
 // already on screen, so age and expiration advance between successful fetches. It
 // owns no timer: the 60 s status tick calls it (the verifier pins the interval
 // inventory, and a fifth interval would fail those counts).
 function refreshUsageFreshness() {
-  const claudeFooter = $("quotaFooter");
-  if (claudeFooter && state.quotaPayload?.configured === true) {
-    claudeFooter.textContent = quotaFooterLabel(state.quotaPayload, state.quotaReceivedAtMS);
-  }
-  const codexFooter = $("codexQuotaFooter");
-  if (codexFooter && state.codexUsagePayload?.configured === true) {
-    codexFooter.textContent = quotaFooterLabel(state.codexUsagePayload, state.codexUsageReceivedAtMS);
-  }
-  for (const [listID, payload] of [["quotaList", state.quotaPayload], ["codexQuotaList", state.codexUsagePayload]]) {
-    const list = $(listID);
-    if (list && payload?.configured === true) {
+  for (const meta of Object.values(usageProviderMeta)) {
+    const payload = state[meta.payloadKey];
+    if (payload?.configured !== true) {
+      continue;
+    }
+    const footer = $(meta.footerID);
+    if (footer) {
+      footer.textContent = quotaFooterLabel(payload, state[meta.receivedKey]);
+    }
+    const list = $(meta.listID);
+    if (list) {
       list.textContent = "";
       for (const row of Array.isArray(payload.rows) ? payload.rows : []) {
         list.append(quotaRowElement(row));
@@ -4549,14 +4478,17 @@ function refreshUsageFreshness() {
 }
 
 function renderUsageProvider(provider, payload) {
-  const claude = provider === "claude";
-  const section = $(claude ? "claudeUsage" : "codexUsage");
-  const list = $(claude ? "quotaList" : "codexQuotaList");
-  const summary = $(claude ? "quotaSummary" : "codexQuotaSummary");
-  const footer = $(claude ? "quotaFooter" : "codexQuotaFooter");
-  const empty = $(claude ? "quotaEmpty" : "codexQuotaEmpty");
-  const chart = $(claude ? "claudeTokenChart" : "codexTokenChart");
-  const tokenTotal = $(claude ? "claudeTokenTotal" : "codexTokenTotal");
+  const meta = usageProviderMeta[provider];
+  if (!meta) {
+    return;
+  }
+  const section = $(meta.sectionID);
+  const list = $(meta.listID);
+  const summary = $(meta.summaryID);
+  const footer = $(meta.footerID);
+  const empty = $(meta.emptyID);
+  const chart = $(meta.chartID);
+  const tokenTotal = $(meta.totalID);
   if (!section || !list || !summary || !footer || !empty || !chart || !tokenTotal) {
     return;
   }
@@ -4576,25 +4508,26 @@ function renderUsageProvider(provider, payload) {
     list.append(quotaRowElement(row));
   }
   empty.hidden = rows.length > 0;
-  footer.textContent = quotaFooterLabel(payload, claude ? state.quotaReceivedAtMS : state.codexUsageReceivedAtMS);
-  renderTokenChart(chart, tokenTotal, payload.token_days, claude ? "Claude" : "Codex");
+  footer.textContent = quotaFooterLabel(payload, state[meta.receivedKey]);
+  renderTokenChart(chart, tokenTotal, payload.token_days, meta.label);
   section.hidden = false;
 }
 
 function refreshUsagePageVisibility() {
   const page = $("quotaPage");
-  const dot = $("pageDot3");
+  const dot = $("quotaPageButton");
   const summary = $("aiUsageSummary");
   const claude = $("claudeUsage");
   const codex = $("codexUsage");
-  if (!page || !dot || !summary || !claude || !codex) {
+  const gemini = $("geminiUsage");
+  if (!page || !dot || !summary || !claude || !codex || !gemini) {
     return;
   }
-  const count = Number(!claude.hidden) + Number(!codex.hidden);
+  const count = Number(!claude.hidden) + Number(!codex.hidden) + Number(!gemini.hidden);
   summary.textContent = count > 0 ? `${count} provider${count === 1 ? "" : "s"}` : "--";
   page.hidden = count === 0;
   dot.hidden = count === 0;
-  refreshPagerPages();
+  pagerRefresh?.();
 }
 
 function renderTokenChart(chart, totalEl, rawDays, provider) {
@@ -5254,7 +5187,9 @@ function uplinkDisplay(uplink) {
   }
   const name = nonEmptyText(uplink.name);
   if (uplink.kind === "wifi") {
-    return { icon: "wifi", text: name || "Wi-Fi" };
+    const band = nonEmptyText(uplink.wifi_band);
+    const channel = Number.isInteger(uplink.wifi_channel) && uplink.wifi_channel > 0 ? `Ch ${uplink.wifi_channel}` : "";
+    return { icon: "wifi", text: name || "Wi-Fi", details: [band, channel].filter(Boolean).join("/") };
   }
   if (uplink.kind === "ethernet") {
     return { icon: "ethernet", text: name || "Ethernet" };
@@ -5262,19 +5197,29 @@ function uplinkDisplay(uplink) {
   return { icon: "", text: name };
 }
 
-// renderNetName paints the NET card's identity line: the link-kind icon and the
-// uplink name. It runs on every frame, and the line is an aria-live region, so
-// an unchanged uplink leaves the DOM alone. The internet latency has its own
-// row below (renderNetLatency), so a long SSID never pushes it out of view.
+// Leave the radio reading visible when a long SSID has to truncate. This is
+// a live region updated from every frame, so skip unchanged readings.
 function renderNetName(uplink) {
   const el = $("netName");
   if (!el) { return; }
-  const { icon, text } = uplinkDisplay(uplink);
-  if (shownIcon(el) === icon && el.textContent === text) { return; }
+  const { icon, text, details = "" } = uplinkDisplay(uplink);
+  const key = JSON.stringify([icon, text, details]);
+  if (el.dataset.uplink === key) { return; }
+  el.dataset.uplink = key;
+  el.title = details ? `${text} · ${details}` : text;
   el.textContent = "";
   if (!text) { return; }
   if (icon) { el.append(iconElement(icon)); }
-  el.append(text);
+  const name = document.createElement("span");
+  name.className = "net-uplink-name";
+  name.textContent = text;
+  el.append(name);
+  if (details) {
+    const radio = document.createElement("span");
+    radio.className = "net-wifi-details";
+    radio.textContent = ` ${details}`;
+    el.append(radio);
+  }
 }
 
 // renderNetLatency paints the NET card's detail row with the internet latency
@@ -5292,11 +5237,15 @@ function renderNetLatency(latency) {
   el.classList.remove("warn", "crit");
   if (lat.level) { el.classList.add(lat.level); }
   el.title = lat.title;
-  el.textContent = lat.text;
+  const reading = document.createElement("span");
+  reading.className = "net-latency";
+  reading.textContent = lat.text;
+  el.textContent = "";
+  el.append(reading);
 }
 
 // latencyDisplay turns metrics.network.latency into the NET detail row's label
-// ("12 ms", "12 ms · 5% loss", "no reply"), a warn/crit level and a tooltip
+// ("Ping 12ms", "Ping 12ms · 5% loss", "Ping · no reply"), with colour and a tooltip
 // with the window. null when the prober is off or has not probed yet.
 function latencyDisplay(latency) {
   if (!latency || !latency.available) {
@@ -5308,7 +5257,7 @@ function latencyDisplay(latency) {
   const max = numberMetric(latency.max_ms);
   const loss = numberMetric(latency.loss_percent);
   const lossValue = loss.available ? loss.value : 0;
-  let text = last.available ? `${formatLatencyMS(last.value)} ms` : "no reply";
+  let text = last.available ? `Ping ${formatLatencyMS(last.value)}ms` : "Ping · no reply";
   if (last.available && lossValue > 0) {
     text += ` \u00b7 ${formatLossPercent(lossValue)}% loss`;
   }
@@ -6858,7 +6807,7 @@ async function fetchPairedDevices() {
   }
 }
 
-// renderPairingPanel draws "Paired devices" on the More status page. It lists
+// renderPairingPanel draws "Paired devices" on the Connected devices page. It lists
 // the devices paired with the agent that served this app, so it hides while a
 // peer is being viewed: that peer keeps its own list.
 function renderPairingPanel() {
@@ -7083,7 +7032,7 @@ function formatCalendarDate(timestampMS) {
 
 // ---- Host alerts panel ----
 //
-// "Host alerts" on the More status page belongs to the agent that served this
+// "Host alerts" on the Status page belongs to the agent that served this
 // app, like "Paired devices": it hides while a peer is viewed and for a view
 // only browser. It is fetched when the pairing state lands and after each
 // action here, never on a timer.

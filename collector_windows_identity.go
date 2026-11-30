@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -137,10 +138,11 @@ func (c *systemCollector) collectNetworkUplink(ctx context.Context) NetworkUplin
 // windowsUplinkAdapter is the default-route adapter view emitted by spawn 1 of
 // detectWindowsNetworkUplink.
 type windowsUplinkAdapter struct {
-	Name      string
-	Media     string
-	LinkSpeed string
-	Status    string
+	Name          string
+	InterfaceGUID string
+	Media         string
+	LinkSpeed     string
+	Status        string
 }
 
 // detectWindowsNetworkUplink finds the lowest-metric default-route adapter and
@@ -159,10 +161,7 @@ func detectWindowsNetworkUplink(ctx context.Context) NetworkUplink {
 	media := strings.ToLower(adapter.Media)
 	switch {
 	case strings.Contains(media, "802.11") || strings.Contains(media, "wireless"):
-		if ssid, ok := windowsWifiSSID(ctx); ok {
-			return NetworkUplink{Available: true, Kind: "wifi", Name: ssid}
-		}
-		return NetworkUplink{Available: true, Kind: "wifi", Name: "Wi-Fi"}
+		return windowsWiFiUplink(ctx, adapter.InterfaceGUID)
 	case strings.Contains(media, "802.3") || strings.Contains(media, "ethernet"):
 		return NetworkUplink{Available: true, Kind: "ethernet", Name: windowsWiredUplinkName(adapter.LinkSpeed)}
 	default:
@@ -181,7 +180,7 @@ func detectWindowsNetworkUplink(ctx context.Context) NetworkUplink {
 // metric -> Get-NetAdapter), emitting a flat object the runPowerShellJSON
 // wrapper renders to JSON. No default route -> empty stdout -> (zero, false).
 func windowsDefaultRouteAdapter(ctx context.Context) (windowsUplinkAdapter, bool) {
-	const script = `$r = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Sort-Object RouteMetric,ifMetric | Select-Object -First 1; if ($null -eq $r) { return }; $a = Get-NetAdapter -InterfaceIndex $r.ifIndex -ErrorAction SilentlyContinue; if ($null -eq $a) { return }; [pscustomobject]@{ Name = $a.Name; Media = [string]$a.PhysicalMediaType; LinkSpeed = [string]$a.LinkSpeed; Status = [string]$a.Status }`
+	const script = `$r = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Sort-Object RouteMetric,ifMetric | Select-Object -First 1; if ($null -eq $r) { return }; $a = Get-NetAdapter -InterfaceIndex $r.ifIndex -ErrorAction SilentlyContinue; if ($null -eq $a) { return }; [pscustomobject]@{ Name = $a.Name; InterfaceGUID = [string]$a.InterfaceGuid; Media = [string]$a.PhysicalMediaType; LinkSpeed = [string]$a.LinkSpeed; Status = [string]$a.Status }`
 	var result windowsUplinkAdapter
 	if err := runPowerShellJSON(ctx, script, &result); err != nil {
 		return windowsUplinkAdapter{}, false
@@ -192,37 +191,75 @@ func windowsDefaultRouteAdapter(ctx context.Context) (windowsUplinkAdapter, bool
 	return result, true
 }
 
-// windowsWifiSSID returns the SSID the host is associated with, parsed from
-// `netsh wlan show interfaces`. WLAN AutoConfig being off, a localized SSID
-// label, or unparseable output degrades to (",", false) and the caller falls
-// back to the generic "Wi-Fi" name.
-func windowsWifiSSID(ctx context.Context) (string, bool) {
+func windowsWiFiUplink(ctx context.Context, guid string) NetworkUplink {
 	out, err := runPowerShell(ctx, `netsh wlan show interfaces`)
 	if err != nil {
-		return "", false
+		return connectedWiFi("", "", 0)
 	}
-	return parseNetshSSID(string(out))
+	return parseNetshWiFi(string(out), guid)
 }
 
-// parseNetshSSID extracts the connected SSID from `netsh wlan show interfaces`
-// output: the line whose key (before the first colon) is exactly "SSID" -- never
-// "BSSID" -- with its first non-empty value. The label is localized on non-
-// English Windows, so a miss returns (",", false).
-func parseNetshSSID(out string) (string, bool) {
+// Match the default-route adapter so a second Wi-Fi interface cannot supply
+// the SSID or channel. Missing or localized fields are optional.
+func parseNetshWiFi(out, guid string) NetworkUplink {
+	guid = strings.Trim(strings.TrimSpace(guid), "{}")
+	var ssid, band, radio string
+	var channel int
+	matched := false
 	for _, line := range strings.Split(out, "\n") {
-		idx := strings.Index(line, ":")
-		if idx < 0 {
+		key, value, ok := strings.Cut(line, ":")
+		if !ok {
 			continue
 		}
-		key := strings.TrimSpace(line[:idx])
-		if !strings.EqualFold(key, "SSID") {
+		key, value = strings.ToLower(strings.TrimSpace(key)), strings.TrimSpace(value)
+		if matched && (key == "name" || key == "guid") {
+			break
+		}
+		if key == "guid" {
+			matched = guid != "" && strings.EqualFold(strings.Trim(value, "{}"), guid)
+		}
+		if !matched {
 			continue
 		}
-		if value := strings.TrimSpace(line[idx+1:]); value != "" {
-			return value, true
+		switch key {
+		case "ssid":
+			ssid = value
+		case "band":
+			switch compact := strings.Join(strings.Fields(strings.ToLower(value)), ""); compact {
+			case "2.4ghz", "2,4ghz":
+				band = "2.4GHz"
+			case "5ghz":
+				band = "5GHz"
+			case "6ghz":
+				band = "6GHz"
+			case "60ghz":
+				band = "60GHz"
+			}
+		case "channel":
+			if number, err := strconv.Atoi(value); err == nil && number > 0 && number <= 255 {
+				channel = number
+			}
+		case "radio type":
+			radio = strings.ToLower(value)
 		}
 	}
-	return "", false
+	if band == "" {
+		// Older netsh versions omit Band. Only infer it from radio types
+		// that predate 6 GHz and whose band is known from the reported data.
+		switch radio {
+		case "802.11b", "802.11g":
+			band = "2.4GHz"
+		case "802.11a", "802.11ac":
+			band = "5GHz"
+		case "802.11n":
+			if channel >= 1 && channel <= 14 {
+				band = "2.4GHz"
+			} else if channel >= 32 && channel <= 177 {
+				band = "5GHz"
+			}
+		}
+	}
+	return connectedWiFi(ssid, band, channel)
 }
 
 // windowsWiredUplinkName labels a wired uplink "Ethernet", appending the

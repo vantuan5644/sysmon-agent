@@ -19,7 +19,7 @@ const timeoutMS = 5000;
 // `sysmon-agent -pair-token <name>`, is sent as a bearer token when set.
 const pairingToken = String(process.env.SYSMON_TOKEN || "").trim();
 const authHeaders = pairingToken ? { Authorization: `Bearer ${pairingToken}` } : {};
-const dashboardBuild = "sysmon-static-v181";
+const dashboardBuild = "sysmon-static-v182";
 const deviceUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1";
 const roundTripSettings = {
   dim: true,
@@ -65,6 +65,10 @@ if (sampleMode) {
   validateCodexUsage(sampleCodexUsageUnconfigured());
   validateCodexUsage(sampleCodexUsageConfigured());
   validateCodexUsage({ ...sampleCodexUsageConfigured(), source: "live" });
+  validateGeminiUsage(sampleGeminiUsageUnconfigured());
+  validateGeminiUsage(sampleGeminiUsageConfigured());
+  validateGeminiUsage({ ...sampleGeminiUsageConfigured(), source: "snapshot" });
+  validateGeminiUsage({ ...sampleGeminiUsageConfigured(), source: "live" });
   validateHistory(sampleHistory());
   if (settingsRoundTrip) {
     validateSettings(roundTripSampleSettings(), roundTripSettings);
@@ -113,6 +117,9 @@ if (sampleMode) {
 
   const codexUsage = await fetchJSON("/api/codex-usage");
   validateCodexUsage(codexUsage);
+
+  const geminiUsage = await fetchJSON("/api/gemini-usage");
+  validateGeminiUsage(geminiUsage);
 
   const history = await fetchJSON("/api/history");
   validateHistory(history);
@@ -746,30 +753,38 @@ function validateQuota(quota) {
 }
 
 function validateCodexUsage(usage) {
-  assertObject(usage, "codexUsage");
-  assert(typeof usage.configured === "boolean", "codexUsage.configured must be a boolean");
-  assert(["sessions", "live", "none"].includes(usage.source), `codexUsage.source = ${usage.source}, want sessions|live|none`);
-  assert(Array.isArray(usage.rows), "codexUsage.rows must be an array");
-  validateTokenDays(usage.token_days, "codexUsage.token_days", usage.configured ? 7 : 0);
+  validateProviderUsage(usage, "codexUsage", ["sessions", "live", "none"]);
+}
+
+function validateGeminiUsage(usage) {
+  validateProviderUsage(usage, "geminiUsage", ["sessions", "snapshot", "live", "none"]);
+}
+
+function validateProviderUsage(usage, label, allowedSources) {
+  assertObject(usage, label);
+  assert(typeof usage.configured === "boolean", `${label}.configured must be a boolean`);
+  assert(allowedSources.includes(usage.source), `${label}.source = ${usage.source}, want ${allowedSources.join("|")}`);
+  assert(Array.isArray(usage.rows), `${label}.rows must be an array`);
+  validateTokenDays(usage.token_days, `${label}.token_days`, usage.configured ? 7 : 0);
   usage.rows.forEach((row, index) => {
-    assertObject(row, `codexUsage.rows[${index}]`);
-    assertNonEmptyString(row.id, `codexUsage.rows[${index}].id`);
-    assertNonEmptyString(row.label, `codexUsage.rows[${index}].label`);
-    assertFiniteNumber(row.percent, `codexUsage.rows[${index}].percent`);
-    assert(row.percent >= 0 && row.percent <= 100, `codexUsage.rows[${index}].percent out of range`);
+    assertObject(row, `${label}.rows[${index}]`);
+    assertNonEmptyString(row.id, `${label}.rows[${index}].id`);
+    assertNonEmptyString(row.label, `${label}.rows[${index}].label`);
+    assertFiniteNumber(row.percent, `${label}.rows[${index}].percent`);
+    assert(row.percent >= 0 && row.percent <= 100, `${label}.rows[${index}].percent out of range`);
     if (row.resets_at) {
-      assert(Number.isFinite(Date.parse(row.resets_at)), `codexUsage.rows[${index}].resets_at is not RFC3339`);
+      assert(Number.isFinite(Date.parse(row.resets_at)), `${label}.rows[${index}].resets_at is not RFC3339`);
     }
   });
   if (usage.fetched_at) {
-    assertTimestamp(usage.fetched_at, "codexUsage.fetched_at", { allowStale: true });
+    assertTimestamp(usage.fetched_at, `${label}.fetched_at`, { allowStale: true });
   }
   if ("age_seconds" in usage) {
-    assertInteger(usage.age_seconds, "codexUsage.age_seconds", { min: 0 });
+    assertInteger(usage.age_seconds, `${label}.age_seconds`, { min: 0 });
   }
-  assert(typeof usage.stale === "boolean", "codexUsage.stale must be a boolean");
+  assert(typeof usage.stale === "boolean", `${label}.stale must be a boolean`);
   if ("error" in usage) {
-    assert(typeof usage.error === "string", "codexUsage.error must be a string");
+    assert(typeof usage.error === "string", `${label}.error must be a string`);
   }
 }
 
@@ -1471,6 +1486,22 @@ function sampleCodexUsageConfigured() {
     configured: true,
     source: "sessions",
     rows: [{ id: "primary", label: "Weekly", percent: 18, resets_at: "2026-08-22T16:00:00Z" }],
+    token_days: sampleTokenDays(),
+    fetched_at: new Date(Date.now() - 10_000).toISOString(),
+    age_seconds: 10,
+    stale: false,
+  };
+}
+
+function sampleGeminiUsageUnconfigured() {
+  return { configured: false, source: "none", rows: [], token_days: [], stale: false };
+}
+
+function sampleGeminiUsageConfigured() {
+  return {
+    configured: true,
+    source: "sessions",
+    rows: [{ id: "pro", label: "Pro", percent: 25, resets_at: "2026-08-20T00:00:00Z", window_seconds: 86400 }],
     token_days: sampleTokenDays(),
     fetched_at: new Date(Date.now() - 10_000).toISOString(),
     age_seconds: 10,

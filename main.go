@@ -59,6 +59,9 @@ func main() {
 	codexConfigDir := flag.String("codex-config-dir", envString("SYSMON_CODEX_CONFIG_DIR", ""), "Codex config directory holding local sessions (defaults to $CODEX_HOME then $HOME/.codex; missing = Codex usage hidden)")
 	codexQuotaPoll := flag.Bool("codex-quota-poll", envBool("SYSMON_CODEX_QUOTA_POLL", false), "poll Codex account quota through the installed CLI every 5 minutes")
 	codexBinary := flag.String("codex-binary", envString("SYSMON_CODEX_BINARY", ""), "Codex CLI executable for quota polling (default: codex on PATH)")
+	geminiConfigDir := flag.String("gemini-config-dir", envString("SYSMON_GEMINI_CONFIG_DIR", ""), "Gemini CLI config directory holding local sessions and oauth_creds.json (defaults to $GEMINI_CLI_HOME/.gemini then $HOME/.gemini; missing = Gemini usage hidden)")
+	geminiQuotaPoll := flag.Bool("gemini-quota-poll", envBool("SYSMON_GEMINI_QUOTA_POLL", false), "poll Google Cloud Code Assist retrieveUserQuota for Gemini CLI quota every 5 minutes")
+	geminiProject := flag.String("gemini-project", envString("SYSMON_GEMINI_PROJECT", ""), "optional Google Cloud project ID for Gemini CLI quota polling (defaults to $GOOGLE_CLOUD_PROJECT or loadCodeAssist discovery)")
 	// Host switching: the dashboard can view other agents through this one.
 	// -peers pins hosts explicitly; discovery asks online tailnet machines for
 	// an agent's /api/status, only when a dashboard asks for the host list.
@@ -349,7 +352,14 @@ func main() {
 		State:   quotaState,
 	})
 	state.SetCodexUsageChecker(codexChecker)
-	usageSampler := newTokenUsageSampler(quotaChecker, codexChecker)
+	geminiChecker := newGeminiUsageCheckerWithOptions(resolveGeminiConfigDir(*geminiConfigDir), GeminiQuotaPollOptions{
+		Enabled: *geminiQuotaPoll,
+		Project: resolveGeminiProject(*geminiProject),
+		Logf:    log.Printf,
+		State:   quotaState,
+	})
+	state.SetGeminiUsageChecker(geminiChecker)
+	usageSampler := newTokenUsageSampler(quotaChecker, codexChecker, geminiChecker)
 	usageSampler.Refresh(time.Now())
 	if *selfCheck {
 		// The metrics sampler is intentionally left unstarted here: its Collect() falls
@@ -501,6 +511,8 @@ func main() {
 	defer quotaChecker.Stop()
 	codexChecker.Start()
 	defer codexChecker.Stop()
+	geminiChecker.Start()
+	defer geminiChecker.Stop()
 	usageSampler.Start()
 	defer usageSampler.Stop()
 

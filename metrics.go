@@ -68,13 +68,22 @@ type NetworkSet struct {
 // NetworkUplink names the host's active default-route network so the NET card
 // can show what it is connected to: a Wi-Fi SSID or a wired link. Kind is
 // "wifi" or "ethernet"; Name is the SSID or a wired label (e.g. "Ethernet" with
-// an optional link speed). It degrades independently (Available:false + Error)
-// when there is no default route or the SSID cannot be read.
+// an optional link speed). Wi-Fi band and channel are optional and describe
+// the active connection on the default-route interface.
 type NetworkUplink struct {
-	Available bool   `json:"available"`
-	Kind      string `json:"kind,omitempty"`
-	Name      string `json:"name,omitempty"`
-	Error     string `json:"error,omitempty"`
+	Available   bool   `json:"available"`
+	Kind        string `json:"kind,omitempty"`
+	Name        string `json:"name,omitempty"`
+	WiFiBand    string `json:"wifi_band,omitempty"`
+	WiFiChannel int    `json:"wifi_channel,omitempty"`
+	Error       string `json:"error,omitempty"`
+}
+
+func connectedWiFi(name, band string, channel int) NetworkUplink {
+	if name == "" {
+		name = "Wi-Fi"
+	}
+	return NetworkUplink{Available: true, Kind: "wifi", Name: name, WiFiBand: band, WiFiChannel: channel}
 }
 
 type TemperatureMetric struct {

@@ -139,9 +139,24 @@ class Document {
     this.panelButtons = extractDataElements(html, "panel");
     this.panelJumpTargets = extractDataElements(html, "panel-jump");
 
-    for (const id of html.matchAll(/\bid="([^"]+)"/g)) {
-      this.elements.set(id[1], new Element());
+    for (const [, id] of html.matchAll(/\bid="([^"]+)"/g)) {
+      const element = new Element();
+      element.id = id;
+      this.elements.set(id, element);
     }
+    this.pageLinks = [...html.matchAll(/<button[^>]*class="page-link[^"]*"[^>]*>/g)].map(([tag]) => {
+      const id = /\bid="([^"]+)"/.exec(tag)?.[1];
+      const button = id ? this.getElementById(id) : new Element("button");
+      button.setAttribute("aria-controls", /aria-controls="([^"]+)"/.exec(tag)[1]);
+      button.hidden = /\shidden>/.test(tag);
+      return button;
+    });
+    const pager = this.getElementById("pager");
+    pager.clientWidth = 100;
+    pager.scrollTo = ({ left }) => {
+      pager.scrollLeft = left;
+      pager.dispatch("scroll");
+    };
   }
 
   addEventListener(name, callback) {
@@ -166,6 +181,9 @@ class Document {
   }
 
   querySelectorAll(selector) {
+    if (selector === "#pageNav [aria-controls]") {
+      return this.pageLinks;
+    }
     if (selector === "[data-interval]") {
       return this.intervalButtons;
     }
@@ -544,7 +562,7 @@ function partialGPUFallbackMetrics() {
 function sampleStatus() {
   return {
     status: "ok",
-    dashboard_build: "sysmon-static-v181",
+    dashboard_build: "sysmon-static-v182",
     started_at: new Date(Date.now() - 3720 * 1000).toISOString(),
     uptime_seconds: 3720,
     os: "linux",
@@ -562,7 +580,7 @@ function sampleObservedStatus(clientCheck = {}) {
   const check = {
     seen: true,
     last_seen: new Date(fakeNow - 12_000).toISOString(),
-    dashboard_build: "sysmon-static-v181",
+    dashboard_build: "sysmon-static-v182",
     user_agent: "Mozilla/5.0 iPhone Mobile Safari",
     viewport_width: 390,
     viewport_height: 844,
@@ -614,6 +632,21 @@ function sampleCodexUsageConfigured() {
     age_seconds: 10,
     stale: false,
     quota_age_seconds: 7200,
+  };
+}
+
+function sampleGeminiUsageConfigured() {
+  return {
+    configured: true,
+    source: "live",
+    rows: [
+      { id: "pro", label: "Pro", percent: 25, resets_at: "2026-08-20T00:00:00Z", window_seconds: 86400 },
+      { id: "flash", label: "Flash", percent: 10, resets_at: "2026-08-20T00:00:00Z", window_seconds: 86400 },
+    ],
+    token_days: sampleTokenDays(),
+    fetched_at: new Date(fakeNow - 10_000).toISOString(),
+    age_seconds: 10,
+    stale: false,
   };
 }
 
@@ -739,6 +772,8 @@ let quotaRequests = 0;
 let quotaMode = "rows";
 let codexUsageRequests = 0;
 let codexUsageMode = "rows";
+let geminiUsageRequests = 0;
+let geminiUsageMode = "rows";
 let clientCheckRequests = 0;
 let beaconRequests = 0;
 let lastClientCheck = null;
@@ -881,6 +916,16 @@ const context = {
       }
       return response(sampleCodexUsageConfigured());
     }
+    if (path === "/api/gemini-usage") {
+      geminiUsageRequests += 1;
+      if (geminiUsageMode === "404") {
+        return response({ error: "not found" }, 404);
+      }
+      if (geminiUsageMode === "unconfigured") {
+        return response({ configured: false, source: "none", rows: [], token_days: [], stale: false });
+      }
+      return response(sampleGeminiUsageConfigured());
+    }
     if (path === "/api/settings" && options.method === "POST") {
       settings = mergeDashboardSettings(settings, JSON.parse(options.body));
       return response(settings);
@@ -928,6 +973,19 @@ document.dispatch("DOMContentLoaded");
 await flushMicrotasks();
 const initialPassiveClientCheck = { ...lastClientCheck };
 const initialClientCheckRequestCount = clientCheckRequests;
+
+const pageLink = (id) => document.pageLinks.find((button) => button.getAttribute("aria-controls") === id);
+for (const [index, id] of ["livePage", "historyPage", "storagePage", "devicesPage"].entries()) {
+  await pageLink(id).click();
+  assert(document.getElementById("pager").scrollLeft === index * 100, `navigation did not scroll to ${id}`);
+  assert(pageLink(id).getAttribute("aria-current") === "page", `${id} was not marked current`);
+  assert(document.getElementById(id).inert === false, `${id} stayed inert on activation`);
+}
+const pager = document.getElementById("pager");
+pager.scrollLeft = 0;
+await pager.dispatch("scroll");
+assert(pageLink("livePage").getAttribute("aria-current") === "page", "swiping back did not select Live");
+assert(document.getElementById("devicesPage").inert === true, "off-screen devices page stayed focusable");
 
 // History: the agent's buckets seed the card sparklines and the History panel
 // on the first paint, so a reopened app shows what happened while it was away.
@@ -1169,7 +1227,8 @@ context.render(sampleMetrics());
   fakeNow -= 61_000;
 }
 
-assert(document.getElementById("netValue").textContent === "↓2.0KB/s", `NET gauge download = ${document.getElementById("netValue").textContent}`);
+assert(document.getElementById("netValue").textContent === "2.0", `NET gauge download = ${document.getElementById("netValue").textContent}`);
+assert(document.getElementById("netUnit").textContent === "↓ KB/s" && document.getElementById("netUnit").hidden === false, "NET gauge did not show the download unit above the number");
 assert(document.getElementById("netSub").textContent === "↑1.0KB/s", `NET gauge upload = ${document.getElementById("netSub").textContent}`);
 assert(document.getElementById("cpuName").textContent === "AMD Ryzen 9 7950X", "CPU identity line did not render the CPU model");
 assert(document.getElementById("gpuName").textContent === "GPU 0", "GPU identity line did not render the GPU model");
@@ -1178,6 +1237,14 @@ assert(document.getElementById("memGauge").title === "Running 5600 MT/s, rated 6
 assert(document.getElementById("netName").textContent === "BiBi-Pro-Max" && iconOf(document.getElementById("netName")) === "wifi", "NET identity line did not render the Wi-Fi icon + SSID");
 {
   const wired = sampleMetrics();
+  const wifi = sampleMetrics();
+  wifi.network.uplink.wifi_band = "2.4GHz";
+  wifi.network.uplink.wifi_channel = 6;
+  context.render(wifi);
+  assert(document.getElementById("netName").textContent === "BiBi-Pro-Max 2.4GHz/Ch 6", "NET identity line did not render the Wi-Fi band and channel");
+  delete wifi.network.uplink.wifi_band;
+  context.render(wifi);
+  assert(document.getElementById("netName").textContent === "BiBi-Pro-Max Ch 6", "NET identity line dropped a known channel when the band was unavailable");
   wired.network.uplink = { available: true, kind: "ethernet", name: "Ethernet · 2.5 Gb/s" };
   context.render(wired);
   assert(document.getElementById("netName").textContent === "Ethernet · 2.5 Gb/s" && iconOf(document.getElementById("netName")) === "ethernet", "NET identity line did not render the Ethernet icon + link speed");
@@ -1203,7 +1270,7 @@ assert(document.getElementById("netName").textContent === "BiBi-Pro-Max" && icon
   };
   context.render(probed);
   assert(netName.textContent === "BiBi-Pro-Max" && iconOf(netName) === "wifi", `NET identity line with latency = ${JSON.stringify(netName.textContent)}`);
-  assert(netLatency.textContent === "12 ms", `NET latency row = ${JSON.stringify(netLatency.textContent)}`);
+  assert(netLatency.textContent === "Ping 12ms", `NET latency row = ${JSON.stringify(netLatency.textContent)}`);
   assert(!netLatency.classList.contains("warn") && !netLatency.classList.contains("crit"), "a healthy latency was coloured");
   assert(netLatency.title.includes("TCP connect to 1.1.1.1:443") && netLatency.title.includes("avg 14 ms, min 4.3, max 31") && netLatency.title.includes("Loss 0% of 60 probes"), `latency title = ${netLatency.title}`);
   const firstKey = netLatency.dataset.latency;
@@ -1214,17 +1281,17 @@ assert(document.getElementById("netName").textContent === "BiBi-Pro-Max" && icon
   probed.network.latency.loss_percent = { available: true, value: 3.3, unit: "%" };
   probed.network.latency.failures = 2;
   context.render(probed);
-  assert(netLatency.textContent === "12 ms \u00b7 3.3% loss", `NET row with loss = ${netLatency.textContent}`);
+  assert(netLatency.textContent === "Ping 12ms \u00b7 3.3% loss", `NET row with loss = ${netLatency.textContent}`);
   assert(netLatency.classList.contains("warn"), "loss did not colour the latency warn");
 
   probed.network.latency.last_ms = { available: false, unit: "ms", error: "connection refused" };
   context.render(probed);
-  assert(netLatency.textContent === "no reply" && netLatency.classList.contains("crit") && !netLatency.classList.contains("warn"), `NET row after a failed probe = ${netLatency.textContent}`);
+  assert(netLatency.textContent === "Ping · no reply" && netLatency.classList.contains("crit") && !netLatency.classList.contains("warn"), `NET row after a failed probe = ${netLatency.textContent}`);
   assert(netLatency.title.includes("Last probe failed: connection refused"), `failed probe title = ${netLatency.title}`);
 
   probed.network.uplink = { available: false };
   context.render(probed);
-  assert(netName.textContent === "" && netLatency.textContent === "no reply", `latency without an uplink = ${JSON.stringify(netLatency.textContent)}`);
+  assert(netName.textContent === "" && netLatency.textContent === "Ping · no reply", `latency without an uplink = ${JSON.stringify(netLatency.textContent)}`);
 
   // Before the first probe, and with the prober off, the row reads "--".
   const waiting = sampleMetrics();
@@ -1234,7 +1301,7 @@ assert(document.getElementById("netName").textContent === "BiBi-Pro-Max" && icon
   context.render(sampleMetrics());
   assert(netName.textContent === "BiBi-Pro-Max" && netLatency.textContent === "--", "no latency did not leave the NET row empty");
 }
-// Docker containers (docker.go): a "More status" panel only with -docker.
+// Docker containers (docker.go): a Status panel only with -docker.
 {
   const panel = document.getElementById("dockerPanel");
   const list = document.getElementById("dockerList");
@@ -1351,7 +1418,7 @@ context.renderStatus({
   update: { available: true, latest_version: "v0.2.0" },
 });
 assert(document.getElementById("updatePanel").hidden === false, "release build did not show the update banner");
-assert(document.getElementById("updateText").textContent === "v0.2.0 available - Update", "update banner text did not render");
+assert(document.getElementById("updateText").textContent === "Sysmon v0.2.0 is available.", "update banner text did not render");
 
 // A dev build shows the "dev" badge and NO update UI, even when the server
 // reports an update available — it can never self-update, so a banner (or an
@@ -1436,7 +1503,7 @@ assert(document.getElementById("agentMeta").textContent === "up 0m / memory / ap
 context.renderStatus({ ...sampleStatus(), dashboard_build: "sysmon-static-v99" });
 assert(document.getElementById("issuesPanel").hidden === false, "stale dashboard build did not show issues panel");
 assert(document.getElementById("issuesSummary").textContent === "1 issue", "stale dashboard build issue count did not render");
-assert(document.getElementById("issuesList").children[0].textContent === "dashboard build stale: app sysmon-static-v181, server sysmon-static-v99; tap status strip to refresh app or re-add Home Screen app", "stale dashboard build issue did not render");
+assert(document.getElementById("issuesList").children[0].textContent === "dashboard build stale: app sysmon-static-v182, server sysmon-static-v99; tap status strip to refresh app or re-add Home Screen app", "stale dashboard build issue did not render");
 // A stale shell now self-heals: detecting the mismatch is enough, no tap
 // required. (The tap remains as a manual fallback.) The refresh is
 // fire-and-forget from a synchronous render, so drain more than one turn.
@@ -1484,7 +1551,7 @@ assert(document.getElementById("agentMeta").textContent === "up 1h 2m / saved / 
 assert(document.getElementById("issuesPanel").hidden === true, "matching dashboard build did not clear stale-build issue");
 context.renderStatus(sampleObservedStatus({ dashboard_build: "sysmon-static-v80" }));
 assert(document.getElementById("issuesPanel").hidden === false, "stale client-check build did not show issues panel");
-assert(document.getElementById("issuesList").children[0].textContent === "latest client check stale: client sysmon-static-v80, app sysmon-static-v181; reload or re-add Home Screen app", "stale client-check build issue did not render");
+assert(document.getElementById("issuesList").children[0].textContent === "latest client check stale: client sysmon-static-v80, app sysmon-static-v182; reload or re-add Home Screen app", "stale client-check build issue did not render");
 context.renderStatus(sampleStatus());
 context.renderStatus(sampleObservedStatus({ last_seen: new Date(fakeNow - 120_000).toISOString() }));
 assert(document.getElementById("issuesPanel").hidden === false, "stale client-check timestamp did not show issues panel");
@@ -1494,7 +1561,7 @@ context.renderStatus({
   client_check: {
     seen: true,
     last_seen: new Date(fakeNow - 1_000).toISOString(),
-    dashboard_build: "sysmon-static-v181",
+    dashboard_build: "sysmon-static-v182",
     user_agent: "Mozilla/5.0 (X11; Linux x86_64) Firefox/128.0",
     viewport_width: 1440,
     viewport_height: 900,
@@ -1504,7 +1571,7 @@ context.renderStatus({
   device_client_check: {
     seen: true,
     last_seen: new Date(fakeNow - 120_000).toISOString(),
-    dashboard_build: "sysmon-static-v181",
+    dashboard_build: "sysmon-static-v182",
     user_agent: "Mozilla/5.0 iPhone Mobile Safari",
     viewport_width: 390,
     viewport_height: 844,
@@ -1547,10 +1614,9 @@ assert(alertsPanel.hidden === false, "threshold breaches did not show alerts pan
 assert(document.getElementById("alertsChip").hidden === false, "threshold breaches did not show the alerts chip");
 assert(document.getElementById("alertsChipCount").textContent === "7", "alerts chip did not render the alert count");
 assert(document.getElementById("alertsChip").getAttribute("aria-label") === "7 alerts; show details", "alerts chip aria-label did not render count + action");
-// The chip must navigate, not throw, even under this layout-less mock: goToPage
-// stays guarded on pagerGoTo being a function, and this click is what proves it.
 await document.getElementById("alertsChip").click();
-// Alerts now live on the "More status" page, so the "All clear" placeholder
+assert(pageLink("statusPage").getAttribute("aria-current") === "page", "the alerts chip did not open Status");
+// Alerts now live on the Status page, so the "All clear" placeholder
 // keys off BOTH lists: with 7 alerts and zero collector issues it must stay
 // hidden rather than render beneath a red alert list.
 assert(document.getElementById("issuesEmpty").hidden === true, "alerts present did not suppress the all-clear placeholder");
@@ -1639,7 +1705,7 @@ assert(context.intervalCountForDelay(60000) === 1, "visible dashboard did not re
 assert(context.intervalCountForDelay(30000) === 1, "visible dashboard did not register the client-check timer");
 assert(context.intervalCountForDelay(5000) === 1, "visible dashboard did not register the stale-sample timer");
 assert(initialPassiveClientCheck.viewport_width === 390, "client check did not include viewport width");
-assert(initialPassiveClientCheck.dashboard_build === "sysmon-static-v181", "client check did not include current dashboard build");
+assert(initialPassiveClientCheck.dashboard_build === "sysmon-static-v182", "client check did not include current dashboard build");
 assert(initialPassiveClientCheck.viewport_height === 844, "client check did not include viewport height");
 assert(initialPassiveClientCheck.screen_width === 390, "client check did not include screen width");
 assert(initialPassiveClientCheck.screen_height === 844, "client check did not include screen height");
@@ -1652,25 +1718,32 @@ assert(initialPassiveClientCheck.orientation === "portrait-primary", "client che
 assert(!("interaction" in initialPassiveClientCheck), "passive client check should not include interaction evidence");
 const healthyFetch = context.fetch;
 
-// --- AI usage page (fourth swipe page) ------------------------------------
-// Both providers fetch once at load and ride the existing status timer.
+// --- AI usage page ------------------------------------
+// All three providers fetch once at load and ride the existing status timer.
 assert(quotaRequests === 1, "initial load did not fetch quota once");
 assert(codexUsageRequests === 1, "initial load did not fetch Codex usage once");
+assert(geminiUsageRequests === 1, "initial load did not fetch Gemini usage once");
 assert(document.getElementById("quotaPage").hidden === false, "configured host did not reveal the quota page");
-assert(document.getElementById("pageDot3").hidden === false, "configured host did not reveal the quota dot");
+assert(document.getElementById("quotaPageButton").hidden === false, "configured host did not reveal the AI usage button");
 assert(document.getElementById("claudeUsage").hidden === false, "configured Claude section stayed hidden");
 assert(document.getElementById("codexUsage").hidden === false, "configured Codex section stayed hidden");
-assert(document.getElementById("aiUsageSummary").textContent === "2 providers", "provider summary did not render");
+assert(document.getElementById("geminiUsage").hidden === false, "configured Gemini section stayed hidden");
+assert(document.getElementById("aiUsageSummary").textContent === "3 providers", "provider summary did not render");
 assert(document.getElementById("quotaList").children.length === 4, "quota rows did not render");
 assert(document.getElementById("codexQuotaList").children.length === 1, "Codex quota row did not render");
+assert(document.getElementById("geminiQuotaList").children.length === 2, "Gemini quota rows did not render");
 assert(document.getElementById("quotaSummary").textContent === "4 windows", "quota summary did not render");
+assert(document.getElementById("geminiQuotaSummary").textContent === "2 windows", "Gemini quota summary did not render");
 assert(document.getElementById("quotaEmpty").hidden === true, "quota empty state showed while rows rendered");
 assert(document.getElementById("quotaFooter").textContent === "snapshot \u00b7 10s ago", `quota footer rendered ${JSON.stringify(document.getElementById("quotaFooter").textContent)}`);
 assert(document.getElementById("codexQuotaFooter").textContent === "sessions \u00b7 10s ago \u00b7 quota as of 2h ago", "Codex footer did not distinguish scan freshness from quota age");
+assert(document.getElementById("geminiQuotaFooter").textContent === "live \u00b7 10s ago", `Gemini footer rendered ${JSON.stringify(document.getElementById("geminiQuotaFooter").textContent)}`);
 assert(document.getElementById("claudeTokenChart").children.length === 7, "Claude token chart did not render seven days");
 assert(document.getElementById("codexTokenChart").children.length === 7, "Codex token chart did not render seven days");
+assert(document.getElementById("geminiTokenChart").children.length === 7, "Gemini token chart did not render seven days");
 assert(document.getElementById("claudeTokenTotal").textContent === "10.4k total", "Claude token total did not render");
 assert(document.getElementById("codexTokenTotal").textContent === "10.4k total", "Codex token total did not render");
+assert(document.getElementById("geminiTokenTotal").textContent === "10.4k total", "Gemini token total did not render");
 assert(document.getElementById("codexTokenChart").children[4].children[1].children[0].style.values.get("--h") === "100%", "largest token day did not set the chart scale");
 assert(document.getElementById("codexTokenChart").children[0].children[1].children[0].style.values.get("--h") === "0%", "zero token day rendered a non-zero bar");
 assert(document.getElementById("codexTokenChart").children[6].children[2].textContent === "8/19", "token chart did not label bars by date");
@@ -1680,6 +1753,7 @@ runIntervalsForDelay(60000);
 await flushMicrotasks();
 assert(quotaRequests === 2, "status tick did not refetch quota");
 assert(codexUsageRequests === 2, "status tick did not refetch Codex usage");
+assert(geminiUsageRequests === 2, "status tick did not refetch Gemini usage");
 // Freshness is carried forward by how long this client has held the payload.
 // age_seconds is measured by the agent when it answers and never moves again,
 // so a page left standing used to keep reporting the freshness of its last
@@ -1776,10 +1850,12 @@ context.renderCodexUsage(sampleCodexUsageConfigured());
 // 60 s status tick came round.
 const quotaBeforeResume = quotaRequests;
 const codexBeforeResume = codexUsageRequests;
+const geminiBeforeResume = geminiUsageRequests;
 context.dispatchWindow("pageshow", { persisted: true });
 await flushMicrotasks();
 assert(quotaRequests === quotaBeforeResume + 1, "resuming the dashboard did not refresh Claude quota");
 assert(codexUsageRequests === codexBeforeResume + 1, "resuming the dashboard did not refresh Codex usage");
+assert(geminiUsageRequests === geminiBeforeResume + 1, "resuming the dashboard did not refresh Gemini usage");
 // Configured with no rows: the page still appears, list cleared, footer
 // carries the stale flag + the agent's error.
 quotaMode = "empty";
@@ -1803,7 +1879,7 @@ await context.fetchQuota();
 await flushMicrotasks();
 assert(document.getElementById("claudeUsage").hidden === true, "404 quota response left Claude visible");
 assert(document.getElementById("quotaPage").hidden === false, "Codex did not keep the shared page visible");
-assert(document.getElementById("pageDot3").hidden === false, "Codex did not keep the shared dot visible");
+assert(document.getElementById("quotaPageButton").hidden === false, "Codex did not keep the shared button visible");
 assert(document.getElementById("quotaEmpty").hidden === true, "hidden quota page left its empty state showing");
 let quotaBeforeLatch = quotaRequests;
 runIntervalsForDelay(60000);
@@ -1821,19 +1897,28 @@ runIntervalsForDelay(60000);
 await flushMicrotasks();
 assert(quotaRequests === quotaBeforeLatch, "latched-off quota polled again after re-show");
 
-// Codex independently latches off. Once both providers are unconfigured, the
-// page and dot disappear; Claude's direct render can still restore the page.
+// Codex and Gemini independently latch off. Once all providers are unconfigured, the
+// page and nav button disappear; Claude's direct render can still restore the page.
 codexUsageMode = "404";
+await pageLink("quotaPage").click();
+assert(pageLink("quotaPage").getAttribute("aria-current") === "page", "could not switch to AI usage");
 await context.fetchCodexUsage();
 await flushMicrotasks();
 assert(document.getElementById("codexUsage").hidden === true, "404 Codex response left its provider visible");
+geminiUsageMode = "404";
+await context.fetchGeminiUsage();
+await flushMicrotasks();
+assert(document.getElementById("geminiUsage").hidden === true, "404 Gemini response left its provider visible");
 context.renderQuota({ configured: false, source: "none", rows: [], stale: false });
-assert(document.getElementById("quotaPage").hidden === true, "page stayed visible with both providers absent");
-assert(document.getElementById("pageDot3").hidden === true, "dot stayed visible with both providers absent");
+assert(document.getElementById("quotaPage").hidden === true, "page stayed visible with all providers absent");
+assert(document.getElementById("quotaPageButton").hidden === true, "button stayed visible with all providers absent");
+assert(pageLink("appsPage").getAttribute("aria-current") === "page", "hiding AI usage did not return to Apps");
 const codexBeforeLatch = codexUsageRequests;
+const geminiBeforeLatch = geminiUsageRequests;
 runIntervalsForDelay(60000);
 await flushMicrotasks();
 assert(codexUsageRequests === codexBeforeLatch, "latched-off Codex usage polled again");
+assert(geminiUsageRequests === geminiBeforeLatch, "latched-off Gemini usage polled again");
 context.renderQuota(sampleQuotaConfigured());
 assert(document.getElementById("quotaPage").hidden === false, "Claude did not restore the shared usage page");
 context.fetch = async (path, options = {}) => {
@@ -2303,7 +2388,7 @@ await tapStrip();
 assert(document.getElementById("statusText").textContent === "Update 0.2.7 available", `a check finding 0.2.7 said "${document.getElementById("statusText").textContent}"`);
 assert(localStorageValues.has("sysmon:update-dismissed-v0.2.7") === false, "a check finding 0.2.7 kept its dismissal");
 assert(document.getElementById("updatePanel").hidden === false, "the banner did not show the release the check found");
-assert(/v0\.2\.7 available - Update/.test(document.getElementById("updateText").textContent), "the banner did not name the release the check found");
+assert(/v0\.2\.7 is available\./.test(document.getElementById("updateText").textContent), "the banner did not name the release the check found");
 runTimeouts();
 tapStatus = { ...tapStatus, update: { available: false, latest_version: "v0.2.6" } };
 context.renderStatus(tapStatus);
@@ -3025,7 +3110,7 @@ context.AbortController = originalAbortController;
   assert(healthy.banner().hidden === true, "boot.js reported an error app.js owns, or its watchdog fired on a started dashboard");
 }
 
-// App details page: the third pager page renders the per-process table,
+// App details page: the page renders the per-process table,
 // supports the Apps/Processes toggle, and re-sorts on a header tap. Drive the
 // render through the sample metrics fixture, then exercise the view/sort
 // helpers directly because the layout-less DOM mock does not wire the sort
@@ -3034,7 +3119,7 @@ context.AbortController = originalAbortController;
 context.render(sampleMetrics());
 assert(document.getElementById("processesSummary").textContent === "87 processes", "process page header did not render total process count");
 assert(document.getElementById("agentCost").hidden === false, "the agent's own cost stayed hidden");
-// GPU engines panel ("More status" page): the primary GPU's engines.
+// GPU engines panel (Status page): the primary GPU's engines.
 assert(document.getElementById("gpuEnginesPanel").hidden === false, "GPU engines panel stayed hidden with engines reported");
 assert(document.getElementById("gpuEnginesSummary").textContent === "GPU 0", "GPU engines panel did not name the GPU");
 {
@@ -3141,25 +3226,35 @@ assert(document.getElementById("agentCost").hidden === true, "agent cost stayed 
 assert(document.getElementById("processesPanel").classList.contains("processes-unavailable") === true, "unavailable process set did not flag the panel");
 context.render(sampleMetrics());
 
-// Update banner: /api/status surfaces update.available; the dashboard renders
-// a non-intrusive banner with an Update button. Dismiss remembers it per-version
-// so it does not re-appear on the next status poll for the same release.
+// An update first detected on a status poll opens the notice automatically.
 assert(document.getElementById("updatePanel").hidden === true, "update panel visible without an available update");
-context.renderStatus({ ...sampleStatus(), update: { available: true, latest_version: "v0.2.0", url: "https://example.com/v0.2.0" }, update_check_supported: true });
+const statusWithUpdate = { ...sampleStatus(), update: { available: true, latest_version: "v0.2.0", url: "https://example.com/v0.2.0" }, update_check_supported: true };
+const fetchBeforeNotice = context.fetch;
+context.fetch = async (path, options) => path === "/api/status"
+  ? response(statusWithUpdate)
+  : fetchBeforeNotice(path, options);
+const hadStatusTimer = intervalCountForDelay(60000) > 0;
+if (!hadStatusTimer) context.scheduleStatusPolling();
+runIntervalsForDelay(60000);
+await flushMicrotasks();
+if (!hadStatusTimer) context.clearDashboardInterval("statusTimer");
+context.fetch = fetchBeforeNotice;
 assert(document.getElementById("updatePanel").hidden === false, "update panel hidden despite available update");
-assert(/v0\.2\.0 available - Update/.test(document.getElementById("updateText").textContent), "update banner text did not render the latest version");
+assert(document.getElementById("updateAnnouncement").textContent === "Sysmon v0.2.0 is available.", "automatic update was not announced");
+assert(document.getElementById("updateText").textContent === "Sysmon v0.2.0 is available.", "update notice did not render the latest version");
 // Same status again does not flip the banner off (dismissal is the off-switch).
 context.renderStatus({ ...sampleStatus(), update: { available: true, latest_version: "v0.2.0", url: "https://example.com/v0.2.0" }, update_check_supported: true });
 assert(document.getElementById("updatePanel").hidden === false, "repeated update status hid the banner without a dismiss");
 // Dismiss removes the banner for this version.
-await document.getElementById("updateDismissBtn").click();
+const escapeNotice = await document.getElementById("updatePanel").dispatch("keydown", { key: "Escape" });
+assert(escapeNotice.defaultPrevented, "Escape did not dismiss the update notice");
 await flushMicrotasks();
 assert(document.getElementById("updatePanel").hidden === true, "dismiss did not hide the update panel");
 assert(context.localStorage.getItem("sysmon:update-dismissed-v0.2.0") === "1", "dismiss did not persist per-version");
 // A new version re-announces itself.
 context.renderStatus({ ...sampleStatus(), update: { available: true, latest_version: "v0.3.0", url: "https://example.com/v0.3.0" }, update_check_supported: true });
 assert(document.getElementById("updatePanel").hidden === false, "newer release did not re-show the update panel");
-assert(/v0\.3\.0 available - Update/.test(document.getElementById("updateText").textContent), "update banner text did not refresh to the new version");
+assert(/v0\.3\.0 is available\./.test(document.getElementById("updateText").textContent), "update banner text did not refresh to the new version");
 // Unsupported host (Linux/console): banner stays hidden even if available.
 context.renderStatus({ ...sampleStatus(), update: { available: true, latest_version: "v0.3.0", url: "https://example.com/v0.3.0" }, update_check_supported: false });
 assert(document.getElementById("updatePanel").hidden === true, "update panel visible on an unsupported host");
@@ -3175,7 +3270,7 @@ assert(document.getElementById("updatePanel").hidden === false, "a host with an 
 assert(document.getElementById("updateApplyBtn").hidden === true, "the Update button showed where the dashboard cannot update");
 assert(document.getElementById("updateCommand").hidden === false, "the command to run on the host was hidden");
 assert(document.getElementById("updateCommand").textContent === updateCommandText, "the banner showed a different command");
-assert(/run on the host/.test(document.getElementById("updateText").textContent), "the banner did not say where to run the command");
+assert(/on the host/.test(document.getElementById("updateText").textContent), "the banner did not say where to run the command");
 // Click Update: dashboard POSTs /api/update, flips into the applying state on
 // 202, and shows the "will reload automatically" message. Test the non-202 path
 // first because the applying state is sticky after a 202 (the banner waits for
@@ -3583,7 +3678,7 @@ assert(!document.getElementById("micCtl").classList.contains("activity-active"),
   };
   const hostsPayload = {
     hosts: [
-      { id: "local", name: "labbox", self: true, source: "local", online: true, os: "linux", dashboard_build: "sysmon-static-v181" },
+      { id: "local", name: "labbox", self: true, source: "local", online: true, os: "linux", dashboard_build: "sysmon-static-v182" },
       { id: "peer", name: "peer", source: "tailscale", online: true, os: "windows", dashboard_build: "sysmon-static-v99", address: "peer.tailnet.example:9443" },
       { id: "gone", name: "gone", source: "configured", online: false, error: "dial: connection refused" },
     ],

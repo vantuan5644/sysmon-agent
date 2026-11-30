@@ -96,6 +96,14 @@ param(
     # -CodexBinary when codex is not on the installing user PATH.
     [switch]$CodexQuotaPoll,
     [string]$CodexBinary = '',
+    # Gemini CLI config directory for token history and optional live quota.
+    # Auto-detected only when %USERPROFILE%\.gemini carries Gemini CLI markers
+    # (not an Antigravity-only directory).
+    [string]$GeminiConfigDir = "$(if ((Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.gemini')) -and ((Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.gemini\tmp')) -or (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.gemini\oauth_creds.json')) -or (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.gemini\settings.json')) -or (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.gemini\google_accounts.json')) -or (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.gemini\projects.json')) -or -not (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.gemini\antigravity-cli')))) { Join-Path $env:USERPROFILE '.gemini' } else { '' })",
+    # Opt the service into 5-minute Google Cloud Code Assist quota polling using
+    # oauth_creds.json from -GeminiConfigDir. Token history remains file-only.
+    [switch]$GeminiQuotaPoll,
+    [string]$GeminiProject = '',
     # GPU overheat guard (see "GPU overheat guard" in README.md). warn raises
     # the alarms on the desktop and the dashboard and logs what act would do;
     # act also lowers the NVIDIA power limit at the critical hotspot and then
@@ -173,6 +181,15 @@ function Get-BinaryPath {
             }
             $quotaBinary = (Resolve-Path -LiteralPath $quotaBinary).Path
             $binPath += " -codex-quota-poll -codex-binary $(Quote-Arg $quotaBinary)"
+        }
+    }
+    if ($GeminiConfigDir) {
+        $binPath += " -gemini-config-dir $(Quote-Arg $GeminiConfigDir)"
+        if ($GeminiQuotaPoll) {
+            $binPath += ' -gemini-quota-poll'
+        }
+        if ($GeminiProject) {
+            $binPath += " -gemini-project $(Quote-Arg $GeminiProject)"
         }
     }
     if ($TempWarn -ne 0) {
@@ -426,6 +443,10 @@ function Get-CodexUsageCheckUrl {
     return "$(Get-AgentBaseUrl)/api/codex-usage"
 }
 
+function Get-GeminiUsageCheckUrl {
+    return "$(Get-AgentBaseUrl)/api/gemini-usage"
+}
+
 function Wait-AgentReady {
     $readyUrl = Get-ReadinessCheckUrl
     $deadline = (Get-Date).AddSeconds($ReadinessTimeoutSeconds)
@@ -632,6 +653,33 @@ function Show-CodexUsageStatus {
     Write-Host "Codex usage page: source=$($usage.source), age=$age, rows=$(@($usage.rows).Count), 7d_tokens=$tokens$flag"
     if ($usage.error) {
         Write-Warning "Codex usage: $($usage.error)"
+    }
+}
+
+function Show-GeminiUsageStatus {
+    $usageUrl = Get-GeminiUsageCheckUrl
+    try {
+        $usage = Invoke-RestMethod -Method Get -Uri $usageUrl -TimeoutSec 4
+    } catch {
+        Write-Warning "Gemini usage check failed at ${usageUrl}: $($_.Exception.Message)"
+        return
+    }
+    if (-not $usage.configured) {
+        Write-Host 'Gemini usage page: not configured (no -gemini-config-dir, or the directory is missing).'
+        return
+    }
+    $age = if ($null -ne $usage.age_seconds) {
+        "$([int]$usage.age_seconds)s"
+    } elseif ($usage.fetched_at) {
+        '0s'
+    } else {
+        'unknown'
+    }
+    $tokens = (@($usage.token_days) | Measure-Object -Property tokens -Sum).Sum
+    $flag = if ($usage.stale) { ' STALE' } else { '' }
+    Write-Host "Gemini usage page: source=$($usage.source), age=$age, rows=$(@($usage.rows).Count), 7d_tokens=$tokens$flag"
+    if ($usage.error) {
+        Write-Warning "Gemini usage: $($usage.error)"
     }
 }
 
@@ -1791,6 +1839,7 @@ function Show-Status {
         Show-GpuGuardStatus
         Show-QuotaStatus
         Show-CodexUsageStatus
+        Show-GeminiUsageStatus
         Show-ClientCheckStatus
     } else {
         Write-Host "Service $ServiceName is not installed."

@@ -50,10 +50,8 @@ all of them.
   agent, found on your tailnet automatically or listed with `-peers`. One Home Screen app
   covers them all, with no SSH and nothing extra on the phone. See
   [Watch several hosts](#watch-several-hosts).
-- 🧮 **AI usage page** — an optional fourth page with Claude Code plan usage (5-hour
-  session, weekly, per-model weeklies, usage credits), Codex quota, and a seven-day token
-  chart for each. Reads the local files both tools already write; hidden unless you point
-  the agent at a config directory.
+- 🧮 **AI usage page** — an optional page with Claude Code, Codex, and Gemini CLI
+  quota and seven-day token charts. Token history comes from local files.
 - 🔒 **Paired devices only** — data and controls reach only the phones and browsers you
   pair with a PIN, over HTTPS. See [Pairing](#pairing).
 - ♻️ **Graceful degradation** — a sensor that can't be read shows `unavailable` with a
@@ -360,20 +358,21 @@ never reaches the browser.
 <details>
 <summary><b>The dashboard: pages and buttons</b></summary>
 
-Swipe sideways between pages; the dots at the bottom show where you are.
+Swipe sideways or choose a page from the labeled navigation at the bottom.
 
-1. **Live metrics** — the CPU, GPU, RAM and NET gauges.
-2. **More status** — threshold alerts, every drive with its capacity and temperature, and an
-   Issues list of sensors that could not be read (with the reason). "All clear" when empty.
-3. **App details** — the busiest apps, or individual processes, by CPU, RAM, GPU memory and
-   disk I/O. Tap a column header to sort.
-4. **AI usage** — optional, see below. Hidden unless configured.
+1. **Live** shows CPU, GPU, RAM and NET gauges. NET includes Ping and Wi-Fi band and channel when available.
+2. **History** shows recent metric peaks.
+3. **Storage** lists local drives with capacity, temperature and throughput where available.
+4. **Devices** manages the dashboards paired with the serving agent.
+5. **Status** shows threshold alerts, host alerts and collection issues.
+6. **Apps** shows the busiest apps and processes. Tap a column header to sort.
+7. **AI** shows usage when at least one provider is configured.
 
 Above every page:
 
 - **Hostname** — tap it to switch hosts when there is more than one.
 - **Status strip** — connection state, agent version (`release vX.Y.Z` or `dev`) with the
-  dashboard build beside it (`v156`), uptime and sample age. For another host in view the
+  dashboard build beside it, uptime and sample age. For another host in view the
   build is that host's own. Tap anywhere in the header to refresh now.
 - **Alert chip** (`⚠ 3`) — appears when a threshold is crossed; tap it to jump to the alerts.
 - **◐ ⇄ ☀ Ⅱ** — dim mode, screen shift (moves the layout a few pixels over time against
@@ -407,8 +406,9 @@ SYSMON_BIND=127.0.0.1 SYSMON_PORT=9099 ./sysmon-agent
 | `/api/osd` | small cached CPU/GPU payload for an on-screen display overlay |
 | `/api/quota` | Claude Code quota + token history (AI usage page) |
 | `/api/codex-usage` | Codex quota + token history (AI usage page) |
+| `/api/gemini-usage` | Gemini CLI quota + token history (AI usage page) |
 | `/api/hosts` | the host list for the host picker (`?refresh=1` asks for a rescan) |
-| `/api/hosts/{id}/…` | `metrics`, `stream`, `status`, `quota`, `codex-usage` and `control`, forwarded to another agent |
+| `/api/hosts/{id}/…` | `metrics`, `stream`, `status`, `quota`, `codex-usage`, `gemini-usage`, and `control`, forwarded to another agent |
 | `/api/settings` | GET or POST display settings (dim, screen shift, update check) |
 | `/api/control` | POST a host control: mic, camera, media, speaker, lock |
 | `/api/update` | POST to self-update (Windows service; Linux after `-update-setup`) |
@@ -474,6 +474,9 @@ value keeps the saved default.
 | `-codex-config-dir` / `SYSMON_CODEX_CONFIG_DIR` | path | Codex config dir for the AI usage page (default `$CODEX_HOME`, then `$HOME/.codex`; missing = Codex section hidden) |
 | `-codex-quota-poll` / `SYSMON_CODEX_QUOTA_POLL` | bool, off | refresh Codex quota every 5 min through the installed Codex CLI |
 | `-codex-binary` / `SYSMON_CODEX_BINARY` | path | Codex CLI used by the poll (default: `codex` on `PATH`) |
+| `-gemini-config-dir` / `SYSMON_GEMINI_CONFIG_DIR` | path | Gemini CLI config dir (default `$GEMINI_CLI_HOME/.gemini`, then `$HOME/.gemini`) |
+| `-gemini-quota-poll` / `SYSMON_GEMINI_QUOTA_POLL` | bool, off | enable Google Cloud Code Assist quota polling |
+| `-gemini-project` / `SYSMON_GEMINI_PROJECT` | string | optional Google Cloud project ID for quota polling |
 | `-peers` / `SYSMON_PEERS` | `[name=]URL,…` | other agents to list in the host picker |
 | `-peer-discovery` / `SYSMON_PEER_DISCOVERY` | bool, on | find agents on the tailnet when the host list is opened |
 | `-no-update-check` / `SYSMON_UPDATE_CHECK=0` | off | turn off the update check and self-update |
@@ -594,8 +597,8 @@ production, or CPU power and board temps degrade.
 
 1. **In-dashboard.** The agent checks for a newer release once at startup and every 24 h,
    and again when you tap the status strip (at most one GitHub call a minute; the strip
-   says `Up to date` or `Update X.Y.Z available`), and the dashboard shows a
-   `vX.Y.Z available - Update` banner. One tap downloads the new
+   says `Up to date` or `Update X.Y.Z available`). The dashboard opens an update notice
+   automatically when it finds a newer release. Tap **Update** to download the new
    binary, **SHA-256 verifies it against the release's `SHA256SUMS.txt`**, then hands it to
    a detached helper that stops the service, swaps the binary, restarts, polls `/readyz`,
    and **rolls back to the previous binary if the new one fails readiness**. The dashboard
@@ -627,8 +630,8 @@ was built by this repository's release workflow from the tagged commit, not uplo
 **Turning the check off.** It is on by default. Toggle `update_check_enabled` via
 `POST /api/settings`, or hard-disable it host-side with `-no-update-check` /
 `SYSMON_UPDATE_CHECK=0` (flag/env wins over the setting). Disabled means no update calls at
-all. With the AI usage page left in its default files-only mode (no `-claude-quota-poll`, no
-`-codex-quota-poll`), `api.github.com` is the only internet endpoint the agent contacts.
+all. Token history on the AI usage page uses local files. Claude, Codex and Gemini
+quota polling each require a separate opt-in.
 Inside your own network it also asks other agents for their status when a dashboard opens
 the host list (see [Watch several hosts](#watch-several-hosts); `-peer-discovery=false`
 turns that off).
@@ -646,7 +649,8 @@ turns that off).
   plus the NVIDIA hotspot where it can be read (see below).
 - **RAM** used/total/% and swap; **disks** per mounted local filesystem; **storage** per
   physical drive (model, size, capacity, temperature); **network** RX/TX per interface, the
-  active uplink (Wi-Fi SSID or Ethernet link speed) and Tailscale state.
+  active uplink (Wi-Fi SSID, band and channel, or Ethernet link speed), TCP connect latency,
+  packet loss and Tailscale state.
 - **Processes**: the busiest apps and processes by CPU, RAM, GPU memory and disk I/O.
 - **Device activity**: whether the microphone and camera are in use, and the mic, speaker and
   camera state, for the control row.
@@ -718,27 +722,22 @@ back to the default source. A toggle triggers a fresh observation at once.
 </details>
 
 <details>
-<summary><b>AI usage page (Claude Code + Codex)</b></summary>
+<summary><b>AI usage page (Claude Code, Codex, and Gemini CLI)</b></summary>
 
-An optional fourth swipe page: Claude Code plan usage (the 5-hour session window, the shared
-weekly, any per-model weeklies, usage credits), Codex quota windows, and a rolling seven-day
-token chart for each tool. It is **hidden unless at least one provider is configured**, so if
-you use neither, the dashboard is exactly the three pages it has always been. A missing
-directory disables only that provider.
+The AI page shows quota and rolling seven-day token history for each configured provider.
 
 ```bash
-./sysmon-agent -claude-config-dir ~/.claude -codex-config-dir ~/.codex
+./sysmon-agent -claude-config-dir ~/.claude -codex-config-dir ~/.codex -gemini-config-dir ~/.gemini
 ```
 
-Claude defaults to `$CLAUDE_CONFIG_DIR`, then `$HOME/.claude`; Codex to `$CODEX_HOME`, then
-`$HOME/.codex`. On the **Windows service** pass them explicitly (the installer defaults both
-from the installing user's profile): the service runs as LocalSystem, whose home is the
-systemprofile directory, so it can never discover your profile on its own.
+Claude defaults to `$CLAUDE_CONFIG_DIR` then `$HOME/.claude`. Codex defaults to
+`$CODEX_HOME` then `$HOME/.codex`. Gemini CLI defaults to `$GEMINI_CLI_HOME/.gemini`
+then `$HOME/.gemini`. On Windows, the installer defaults to the installing user's
+profile. A LocalSystem service needs that profile's config paths passed to it.
 
-**Token charts** are file-only for both tools and never read credentials. Claude totals come
-from the response usage records under `projects/**/*.jsonl`, deduplicated per response;
-Codex totals from `sessions/**/*.jsonl`. Each bar is one local calendar day and counts
-input, cache, and output tokens once. Both trees are rescanned every 30 seconds.
+**Token charts** read local files. Claude totals come from usage records in
+`projects/**/*.jsonl`, Codex totals from `sessions/**/*.jsonl`, and Gemini CLI
+totals from token summaries in `tmp/*/chats/`. Each bar covers one local calendar day.
 
 **Claude quota.** By default the agent makes *no network calls for this at
 all* — it reads two files Claude Code and its quota widget already maintain, `quota.json`
@@ -771,6 +770,12 @@ timeout, and a failure keeps the last quota with an error and its real age. On t
 service use `install-windows.ps1 -CodexQuotaPoll` (optionally
 `-CodexBinary C:\path\to\codex.exe`): the installer saves the CLI's absolute path, because
 LocalSystem does not share your `PATH`.
+
+**Gemini CLI quota.** Use `-gemini-quota-poll` for live Pro, Flash, and Flash Lite
+quota from Google Cloud Code Assist. Each poll uses the existing Gemini CLI access
+token in `oauth_creds.json`. Configure a project with `-gemini-project` if needed.
+On Windows, run the installer script with `-GeminiConfigDir` and optionally
+`-GeminiQuotaPoll` and `-GeminiProject` to configure the service.
 </details>
 
 <details>

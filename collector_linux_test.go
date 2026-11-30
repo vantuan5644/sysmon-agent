@@ -10,6 +10,45 @@ import (
 	"testing"
 )
 
+func TestLinuxWiFiAssociation(t *testing.T) {
+	iw := "Connected to 00:00:00:00:00:01 (on wlan0)\n\tSSID: Home:Office\n\tfreq: 2437\n"
+	ssid, mhz := parseIwWiFi(iw)
+	if ssid != "Home:Office" || mhz != 2437 {
+		t.Fatalf("iw association = %q at %d MHz", ssid, mhz)
+	}
+	nmcli := "no:5220 MHz:Nearby\nyes:5975 MHz:Home:Office\n"
+	ssid, mhz = parseNmcliWiFi(nmcli)
+	if ssid != "Home:Office" || mhz != 5975 {
+		t.Fatalf("nmcli association = %q at %d MHz", ssid, mhz)
+	}
+	if ssid, mhz := parseIwWiFi("Not connected.\n"); ssid != "" || mhz != 0 {
+		t.Fatalf("disconnected association = %q at %d MHz", ssid, mhz)
+	}
+}
+
+func TestWiFiBandChannel(t *testing.T) {
+	for _, tc := range []struct {
+		mhz     int
+		band    string
+		channel int
+	}{
+		{2437, "2.4GHz", 6},
+		{2484, "2.4GHz", 14},
+		{4910, "4.9GHz", 182},
+		{5180, "5GHz", 36},
+		{5935, "6GHz", 2},
+		{5975, "6GHz", 5},
+		{58320, "60GHz", 1},
+		{2438, "", 0},
+		{0, "", 0},
+	} {
+		band, channel := wifiBandChannel(tc.mhz)
+		if band != tc.band || channel != tc.channel {
+			t.Errorf("%d MHz = %s/Ch %d, want %s/Ch %d", tc.mhz, band, channel, tc.band, tc.channel)
+		}
+	}
+}
+
 func TestParseCPUTimes(t *testing.T) {
 	got, err := parseCPUTimes("cpu  4705 150 2252 136239 200 0 90 0 0 0\ncpu0 1 2 3 4\n")
 	if err != nil {
