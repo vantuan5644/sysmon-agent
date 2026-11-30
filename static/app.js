@@ -146,6 +146,13 @@ const state = {
   geminiUsageInFlight: false,
   geminiUsagePayload: null,
   geminiUsageReceivedAtMS: 0,
+  // The shared seven-day token chart: the days drawn, which providers they
+  // stack, the newest day's total (the page header's "today"), and the day
+  // whose breakdown shows under the chart.
+  tokenDays: [],
+  tokenProviders: [],
+  tokenTodayTotal: null,
+  tokenDaySelected: "",
   // Host switching. hostID "" is the agent that served this app (plain /api/*
   // routes); any other id is a peer that agent relays to through
   // /api/hosts/<id>/*. hostGeneration bumps on every switch, so a response
@@ -180,7 +187,7 @@ const state = {
 
 const refreshOptionsMS = [250, 500, 1000, 2000];
 const panelOptions = ["all", "performance", "storage", "network", "sensors", "gpu"];
-const dashboardBuild = "sysmon-static-v183";
+const dashboardBuild = "sysmon-static-v186";
 const netRingReferenceBytesPerSecond = 125000000;
 const netRingWarnPercent = 90;
 // clockRingReferenceMHz is the fallback ceiling for the CPU inner ring when the
@@ -1738,6 +1745,7 @@ function resetHostView() {
   state.historySupported = true;
   state.historyInFlight = false;
   state.historyPoints = [];
+  state.tokenDaySelected = "";
   renderQuota({ configured: false, source: "none", rows: [] });
   renderCodexUsage({ configured: false, source: "none", rows: [], token_days: [] });
   renderGeminiUsage({ configured: false, source: "none", rows: [], token_days: [] });
@@ -4390,15 +4398,22 @@ async function fetchGeminiUsage() {
   }
 }
 
+// The AI usage page has one column per provider (its fullest window as a large
+// percentage, one thin bar per window, the soonest reset and the data's age)
+// and one stacked seven-day token chart for all of them. Each provider's colour
+// is its identity in the chart, the legend and the column titles; the quota
+// bars keep the status colours (quotaColorFor), so the two never share a hue.
 const usageProviderMeta = {
   claude: {
     label: "Claude",
     sectionID: "claudeUsage",
     listID: "quotaList",
-    summaryID: "quotaSummary",
+    peakID: "claudeUsagePeak",
+    peakLabelID: "claudeUsagePeakLabel",
+    resetID: "claudeUsageReset",
     footerID: "quotaFooter",
     emptyID: "quotaEmpty",
-    chartID: "claudeTokenChart",
+    legendID: "claudeTokenLegend",
     totalID: "claudeTokenTotal",
     payloadKey: "quotaPayload",
     receivedKey: "quotaReceivedAtMS",
@@ -4407,10 +4422,12 @@ const usageProviderMeta = {
     label: "Codex",
     sectionID: "codexUsage",
     listID: "codexQuotaList",
-    summaryID: "codexQuotaSummary",
+    peakID: "codexUsagePeak",
+    peakLabelID: "codexUsagePeakLabel",
+    resetID: "codexUsageReset",
     footerID: "codexQuotaFooter",
     emptyID: "codexQuotaEmpty",
-    chartID: "codexTokenChart",
+    legendID: "codexTokenLegend",
     totalID: "codexTokenTotal",
     payloadKey: "codexUsagePayload",
     receivedKey: "codexUsageReceivedAtMS",
@@ -4419,23 +4436,26 @@ const usageProviderMeta = {
     label: "Gemini",
     sectionID: "geminiUsage",
     listID: "geminiQuotaList",
-    summaryID: "geminiQuotaSummary",
+    peakID: "geminiUsagePeak",
+    peakLabelID: "geminiUsagePeakLabel",
+    resetID: "geminiUsageReset",
     footerID: "geminiQuotaFooter",
     emptyID: "geminiQuotaEmpty",
-    chartID: "geminiTokenChart",
+    legendID: "geminiTokenLegend",
     totalID: "geminiTokenTotal",
     payloadKey: "geminiUsagePayload",
     receivedKey: "geminiUsageReceivedAtMS",
   },
 };
 
-// renderQuota, renderCodexUsage, and renderGeminiUsage update one provider at a
-// time, then derive page visibility from all provider sections. The static page
-// remains visible whenever any local tool is configured.
+// renderQuota, renderCodexUsage, and renderGeminiUsage update one provider's
+// column, then redraw the shared token chart and derive page visibility from
+// all three. The page stays visible while any local tool is configured.
 function renderQuota(payload) {
   state.quotaPayload = payload || {};
   state.quotaReceivedAtMS = nowMS();
   renderUsageProvider("claude", state.quotaPayload);
+  renderTokenChart();
   refreshUsagePageVisibility();
 }
 
@@ -4443,6 +4463,7 @@ function renderCodexUsage(payload) {
   state.codexUsagePayload = payload || {};
   state.codexUsageReceivedAtMS = nowMS();
   renderUsageProvider("codex", state.codexUsagePayload);
+  renderTokenChart();
   refreshUsagePageVisibility();
 }
 
@@ -4450,29 +4471,19 @@ function renderGeminiUsage(payload) {
   state.geminiUsagePayload = payload || {};
   state.geminiUsageReceivedAtMS = nowMS();
   renderUsageProvider("gemini", state.geminiUsagePayload);
+  renderTokenChart();
   refreshUsagePageVisibility();
 }
 
-// refreshUsageFreshness updates the footers and quota windows from the payloads
-// already on screen, so age and expiration advance between successful fetches. It
-// owns no timer: the 60 s status tick calls it (the verifier pins the interval
-// inventory, and a fifth interval would fail those counts).
+// refreshUsageFreshness redraws the columns from the payloads already on
+// screen, so ages, countdowns and expiry advance between successful fetches.
+// It owns no timer: the 60 s status tick calls it (the verifier pins the
+// interval inventory, and a fifth interval would fail those counts).
 function refreshUsageFreshness() {
-  for (const meta of Object.values(usageProviderMeta)) {
+  for (const [provider, meta] of Object.entries(usageProviderMeta)) {
     const payload = state[meta.payloadKey];
-    if (payload?.configured !== true) {
-      continue;
-    }
-    const footer = $(meta.footerID);
-    if (footer) {
-      footer.textContent = quotaFooterLabel(payload, state[meta.receivedKey]);
-    }
-    const list = $(meta.listID);
-    if (list) {
-      list.textContent = "";
-      for (const row of Array.isArray(payload.rows) ? payload.rows : []) {
-        list.append(quotaRowElement(row));
-      }
+    if (payload?.configured === true) {
+      renderUsageProvider(provider, payload);
     }
   }
 }
@@ -4484,32 +4495,56 @@ function renderUsageProvider(provider, payload) {
   }
   const section = $(meta.sectionID);
   const list = $(meta.listID);
-  const summary = $(meta.summaryID);
+  const peak = $(meta.peakID);
+  const peakLabel = $(meta.peakLabelID);
+  const reset = $(meta.resetID);
   const footer = $(meta.footerID);
   const empty = $(meta.emptyID);
-  const chart = $(meta.chartID);
-  const tokenTotal = $(meta.totalID);
-  if (!section || !list || !summary || !footer || !empty || !chart || !tokenTotal) {
+  if (!section || !list || !peak || !peakLabel || !reset || !footer || !empty) {
     return;
   }
   list.textContent = "";
-  chart.textContent = "";
   if (!payload || payload.configured !== true) {
     section.hidden = true;
     empty.hidden = true;
-    summary.textContent = "--";
+    peak.textContent = "--";
+    peak.style.color = "";
+    peakLabel.textContent = "";
+    reset.textContent = "";
+    reset.hidden = true;
     footer.textContent = "--";
-    tokenTotal.textContent = "--";
     return;
   }
   const rows = Array.isArray(payload.rows) ? payload.rows : [];
-  summary.textContent = rows.length > 0 ? `${rows.length} window${rows.length === 1 ? "" : "s"}` : "--";
-  for (const row of rows) {
-    list.append(quotaRowElement(row));
+  const shown = rows.filter((row) => !quotaRowUnused(row));
+  let fullest = null;
+  let fullestPercent = null;
+  let next = null;
+  let nextAt = Infinity;
+  for (const row of shown) {
+    list.append(quotaRowElement(row, meta.label));
+    const percent = quotaRowPercent(row);
+    if (percent !== null && (fullestPercent === null || percent > fullestPercent)) {
+      fullest = row;
+      fullestPercent = percent;
+    }
+    const resetAt = Date.parse(String(row?.resets_at || ""));
+    if (Number.isFinite(resetAt) && resetAt > nowMS() && resetAt < nextAt) {
+      next = row;
+      nextAt = resetAt;
+    }
   }
   empty.hidden = rows.length > 0;
+  if (fullestPercent === null && rows.length > 0 && shown.length === 0) {
+    // Every window was left out as unused: nothing is used at all.
+    fullestPercent = 0;
+  }
+  peak.textContent = fullestPercent === null ? "--" : `${Math.round(fullestPercent)}%`;
+  peak.style.color = fullestPercent === null ? "" : quotaColorFor(fullestPercent);
+  peakLabel.textContent = fullest ? quotaShortLabel(fullest, meta.label) : "";
+  reset.textContent = next ? `${quotaShortLabel(next, meta.label)} ${quotaResetLabel(next.resets_at)}` : "";
+  reset.hidden = !next;
   footer.textContent = quotaFooterLabel(payload, state[meta.receivedKey]);
-  renderTokenChart(chart, tokenTotal, payload.token_days, meta.label);
   section.hidden = false;
 }
 
@@ -4524,53 +4559,170 @@ function refreshUsagePageVisibility() {
     return;
   }
   const count = Number(!claude.hidden) + Number(!codex.hidden) + Number(!gemini.hidden);
-  summary.textContent = count > 0 ? `${count} provider${count === 1 ? "" : "s"}` : "--";
+  if (count === 0) {
+    summary.textContent = "--";
+  } else if (state.tokenTodayTotal !== null) {
+    summary.textContent = `${formatTokenCount(state.tokenTodayTotal)} today`;
+  } else {
+    summary.textContent = `${count} provider${count === 1 ? "" : "s"}`;
+  }
   page.hidden = count === 0;
   dot.hidden = count === 0;
   pagerRefresh?.();
 }
 
-function renderTokenChart(chart, totalEl, rawDays, provider) {
-  const days = Array.isArray(rawDays) ? rawDays.slice(-7) : [];
-  const normalized = days.map((day) => ({
-    date: nonEmptyText(day?.date),
-    tokens: Math.max(0, safeIntegerNumber(day?.tokens) ?? 0),
-  }));
-  const max = normalized.reduce((value, day) => Math.max(value, day.tokens), 0);
-  const total = normalized.reduce((value, day) => value + day.tokens, 0);
-  totalEl.textContent = normalized.length > 0 ? `${formatTokenCount(total)} total` : "--";
-  chart.setAttribute(
-    "aria-label",
-    normalized.length > 0
-      ? `${provider} token usage for the last seven days, ${formatTokenCount(total)} total`
-      : `${provider} token usage unavailable`,
-  );
-  for (const day of normalized) {
-    const column = document.createElement("div");
-    column.className = "token-day";
-    column.setAttribute("role", "img");
-    const detail = `${tokenDateLabel(day.date, true)}: ${day.tokens.toLocaleString()} tokens`;
-    column.setAttribute("aria-label", detail);
-    column.setAttribute("title", detail);
+// renderTokenChart draws one stacked column per day for every configured
+// provider, on one scale, so a day's providers and the days themselves compare
+// directly. token_days always ends on the agent's today, so the newest day is
+// still filling up: it is labelled "today" and drawn hatched. Tapping a day (or
+// Enter on a focused one) writes its breakdown under the chart, because a title
+// tooltip never shows on a phone; each column's accessible name carries the
+// same breakdown.
+function renderTokenChart() {
+  const section = $("tokenHistory");
+  const chart = $("tokenChart");
+  const total = $("tokenHistoryTotal");
+  if (!section || !chart || !total) {
+    return;
+  }
+  chart.textContent = "";
+  const providers = [];
+  const byDate = new Map();
+  for (const [provider, meta] of Object.entries(usageProviderMeta)) {
+    const payload = state[meta.payloadKey];
+    const legend = $(meta.legendID);
+    const legendTotal = $(meta.totalID);
+    const providerDays = payload?.configured === true && Array.isArray(payload.token_days) ? payload.token_days.slice(-7) : [];
+    let sum = 0;
+    for (const day of providerDays) {
+      const date = nonEmptyText(day?.date);
+      if (!date) {
+        continue;
+      }
+      const tokens = Math.max(0, safeIntegerNumber(day?.tokens) ?? 0);
+      const parts = byDate.get(date) || {};
+      parts[provider] = (parts[provider] || 0) + tokens;
+      byDate.set(date, parts);
+      sum += tokens;
+    }
+    if (providerDays.length > 0) {
+      providers.push(provider);
+    }
+    if (legend) {
+      legend.hidden = providerDays.length === 0;
+    }
+    if (legendTotal) {
+      legendTotal.textContent = providerDays.length > 0 ? formatTokenCount(sum) : "--";
+    }
+  }
+  const days = [...byDate.keys()].sort().slice(-7).map((date) => {
+    const parts = byDate.get(date);
+    return { date, parts, total: providers.reduce((value, provider) => value + (parts[provider] || 0), 0) };
+  });
+  state.tokenDays = days;
+  state.tokenProviders = providers;
+  state.tokenTodayTotal = days.length > 0 ? days[days.length - 1].total : null;
+  if (days.length === 0) {
+    section.hidden = true;
+    total.textContent = "--";
+    chart.setAttribute("aria-label", "Token usage unavailable");
+    renderTokenDayDetail();
+    return;
+  }
+  const max = days.reduce((value, day) => Math.max(value, day.total), 0);
+  const grand = days.reduce((value, day) => value + day.total, 0);
+  const today = days[days.length - 1].date;
+  if (!days.some((day) => day.date === state.tokenDaySelected)) {
+    state.tokenDaySelected = today;
+  }
+  total.textContent = `${formatTokenCount(grand)} total`;
+  chart.setAttribute("aria-label", `Token usage for the last seven days, ${formatTokenCount(grand)} total`);
+  for (const day of days) {
+    const isToday = day.date === today;
+    const column = document.createElement("button");
+    column.type = "button";
+    column.className = isToday ? "token-day token-day-today" : "token-day";
+    column.dataset.date = day.date;
+    column.setAttribute("aria-pressed", day.date === state.tokenDaySelected ? "true" : "false");
+    column.setAttribute("aria-label", tokenDayDescription(day, providers, isToday));
 
     const value = document.createElement("span");
     value.className = "token-day-value";
-    value.textContent = formatTokenCount(day.tokens);
+    value.textContent = formatTokenCount(day.total);
 
     const track = document.createElement("span");
     track.className = "token-day-track";
-    const bar = document.createElement("span");
-    bar.className = "token-day-bar";
-    bar.style.setProperty("--h", max > 0 ? `${(day.tokens / max) * 100}%` : "0%");
-    bar.style.setProperty("--min-h", day.tokens > 0 ? "3px" : "0");
-    track.append(bar);
+    const stack = document.createElement("span");
+    stack.className = "token-stack";
+    stack.style.setProperty("--h", max > 0 ? `${(day.total / max) * 100}%` : "0%");
+    for (const provider of providers) {
+      const tokens = day.parts[provider] || 0;
+      if (tokens <= 0) {
+        continue;
+      }
+      const segment = document.createElement("span");
+      segment.className = `token-seg token-seg-${provider}`;
+      segment.style.setProperty("--share", String(tokens / day.total));
+      stack.append(segment);
+    }
+    track.append(stack);
 
     const label = document.createElement("span");
     label.className = "token-day-label";
-    label.textContent = tokenDateLabel(day.date, false);
+    label.textContent = isToday ? "today" : tokenDateLabel(day.date, false);
     column.append(value, track, label);
+    column.addEventListener("click", () => selectTokenDay(day.date));
     chart.append(column);
   }
+  renderTokenDayDetail();
+  section.hidden = false;
+}
+
+// selectTokenDay moves the selection without rebuilding the columns, so a
+// keyboard user keeps focus on the day they chose.
+function selectTokenDay(date) {
+  state.tokenDaySelected = date;
+  const chart = $("tokenChart");
+  for (const column of chart ? Array.from(chart.children) : []) {
+    if (column && typeof column === "object" && column.dataset) {
+      column.setAttribute("aria-pressed", column.dataset.date === date ? "true" : "false");
+    }
+  }
+  renderTokenDayDetail();
+}
+
+// renderTokenDayDetail writes the selected day under the chart: the day, its
+// total, and each provider's share with its swatch.
+function renderTokenDayDetail() {
+  const detail = $("tokenDayDetail");
+  if (!detail) {
+    return;
+  }
+  detail.textContent = "";
+  const days = Array.isArray(state.tokenDays) ? state.tokenDays : [];
+  const day = days.find((candidate) => candidate.date === state.tokenDaySelected);
+  if (!day) {
+    return;
+  }
+  const head = document.createElement("strong");
+  const when = day === days[days.length - 1] ? "Today so far" : tokenDateLabel(day.date, true);
+  head.textContent = `${when} \u00b7 ${formatTokenCount(day.total)}`;
+  detail.append(head);
+  for (const provider of state.tokenProviders) {
+    const item = document.createElement("span");
+    item.className = "token-detail-item";
+    const swatch = document.createElement("span");
+    swatch.className = `usage-swatch usage-swatch-${provider}`;
+    swatch.setAttribute("aria-hidden", "true");
+    item.append(swatch, `${usageProviderMeta[provider].label} ${formatTokenCount(day.parts[provider] || 0)}`);
+    detail.append(" ", item);
+  }
+}
+
+function tokenDayDescription(day, providers, isToday) {
+  const when = `${tokenDateLabel(day.date, true)}${isToday ? ", today so far" : ""}`;
+  const parts = providers.map((provider) => `${usageProviderMeta[provider].label} ${(day.parts[provider] || 0).toLocaleString()}`);
+  return `${when}: ${day.total.toLocaleString()} tokens${parts.length > 1 ? `; ${parts.join(", ")}` : ""}`;
 }
 
 function formatTokenCount(value) {
@@ -4602,27 +4754,79 @@ function tokenDateLabel(value, long) {
   return `${Number(match[2])}/${Number(match[3])}`;
 }
 
-// quotaRowElement builds one usage-window row: label + percent (warn/critical
-// colour at the 60%/85% marks the CLI and widget use), fill bar, and the reset
-// countdown / credits note beneath.
-function quotaRowElement(row) {
+// quotaRowUnused is a window the page leaves out: at 0% with no reset time, so
+// nothing has been used and nothing is counting down (Gemini lists per-model
+// buckets such as 3P that way).
+function quotaRowUnused(row) {
+  const percent = finiteNumber(row?.percent);
+  return percent !== null && Math.round(percent) === 0 && !Number.isFinite(Date.parse(String(row?.resets_at || "")));
+}
+
+// quotaShortLabel names a window in the few characters a column has: "5h",
+// "7d", "7d Fable", "credits", "5h 3P". A model named like the column's own
+// provider is dropped (Antigravity's "Gemini (5h)" reads "5h" under Gemini).
+// The full label stays in the bar's accessible name and the label's title.
+function quotaShortLabel(row, provider = "") {
+  const id = String(row?.id || "");
+  const label = nonEmptyText(row?.label) || "quota";
+  if (id === "credits" || /credit/i.test(label)) {
+    return "credits";
+  }
+  const named = (span, model) => {
+    const name = String(model || "").trim();
+    const lower = name.toLowerCase();
+    return name && lower !== "all" && lower !== String(provider).toLowerCase() ? `${span} ${name}` : span;
+  };
+  let match = /^Weekly(?:\s*\(([^)]*)\))?$/i.exec(label);
+  if (match) {
+    return named("7d", match[1]);
+  }
+  match = /^Session\s*\((\d+[mhd])\)$/i.exec(label);
+  if (match) {
+    return match[1];
+  }
+  match = /^(.+?)\s*\((\d+[mhd])\)$/.exec(label);
+  if (match) {
+    return named(match[2], match[1]);
+  }
+  match = /^(\d+)-(minute|hour|day)$/i.exec(label);
+  if (match) {
+    return `${match[1]}${match[2][0].toLowerCase()}`;
+  }
+  return label;
+}
+
+// quotaRowElement builds one window in a provider column: the short label and
+// percentage (warn/critical colour at the 60%/85% marks the CLI and widget
+// use), then a thin bar. Under the bar only what needs attention: an expired
+// window, or a pace forecast that is amber or red. The full label, the reset
+// countdown, any note (credit spend, "as of 5m ago") and the calm forecasts go
+// into the bar's accessible value and the label's title, since a column is too
+// narrow to print them all.
+function quotaRowElement(row, provider = "") {
   const el = document.createElement("div");
   el.className = "quota-row";
 
   const percent = quotaRowPercent(row);
+  const expired = quotaWindowExpired(row);
+  const fullLabel = nonEmptyText(row?.label) || "quota";
+  const resetText = quotaResetLabel(row?.resets_at);
+  const note = nonEmptyText(row?.note);
+  const pace = quotaPace(row);
 
   const head = document.createElement("div");
   head.className = "quota-row-head";
   const label = document.createElement("span");
   label.className = "quota-label";
-  label.textContent = nonEmptyText(row?.label) || "quota";
+  label.textContent = quotaShortLabel(row, provider);
+  label.setAttribute("title", [fullLabel, resetText, note].filter(Boolean).join(" \u00b7 "));
   const pct = document.createElement("span");
   pct.className = "quota-pct";
   if (percent !== null) {
     pct.textContent = `${Math.round(percent)}%`;
     pct.style.color = quotaColorFor(percent);
   } else {
-    pct.textContent = quotaWindowExpired(row) ? "awaiting refresh" : "--";
+    pct.textContent = "--";
   }
   head.append(label, pct);
   el.append(head);
@@ -4631,35 +4835,36 @@ function quotaRowElement(row) {
   bar.className = "quota-bar";
   const fill = document.createElement("span");
   fill.className = "quota-bar-fill";
+  const spoken = [percent !== null ? `${Math.round(percent)}%` : expired ? "awaiting refresh" : "no reading", resetText, pace?.text, note]
+    .filter(Boolean)
+    .join(", ");
   if (percent !== null) {
     fill.style.setProperty("--w", `${clamp(percent, 0, 100)}%`);
     fill.style.setProperty("--c", quotaColorFor(percent));
+    bar.setAttribute("role", "meter");
+    bar.setAttribute("aria-valuemin", "0");
+    bar.setAttribute("aria-valuemax", "100");
+    bar.setAttribute("aria-valuenow", String(Math.round(percent)));
+    bar.setAttribute("aria-valuetext", spoken);
+    bar.setAttribute("aria-label", fullLabel);
+  } else {
+    bar.setAttribute("role", "img");
+    bar.setAttribute("aria-label", `${fullLabel}: ${spoken}`);
   }
   bar.append(fill);
   el.append(bar);
 
-  // Reset countdown, then the pace forecast beside it, then any note.
-  const pace = quotaPace(row);
-  const parts = [quotaResetLabel(row?.resets_at)];
-  if (pace) {
-    const paceEl = document.createElement("span");
-    paceEl.className = `quota-pace quota-pace-${pace.tone}`;
-    paceEl.textContent = pace.text;
-    paceEl.setAttribute("title", pace.title);
-    parts.push(paceEl);
-  }
-  parts.push(nonEmptyText(row?.note));
-  const shown = parts.filter(Boolean);
-  if (shown.length) {
-    const note = document.createElement("div");
-    note.className = "quota-note";
-    shown.forEach((part, index) => {
-      if (index > 0) {
-        note.append(" \u00b7 ");
-      }
-      note.append(part);
-    });
-    el.append(note);
+  if (expired) {
+    const expiredNote = document.createElement("div");
+    expiredNote.className = "quota-note";
+    expiredNote.textContent = resetText;
+    el.append(expiredNote);
+  } else if (pace && (pace.tone === "warn" || pace.tone === "bad")) {
+    const paceNote = document.createElement("div");
+    paceNote.className = `quota-note quota-pace quota-pace-${pace.tone}`;
+    paceNote.textContent = pace.text;
+    paceNote.setAttribute("title", pace.title);
+    el.append(paceNote);
   }
   return el;
 }
@@ -6807,7 +7012,7 @@ async function fetchPairedDevices() {
   }
 }
 
-// renderPairingPanel draws "Paired devices" on the Connected devices page. It lists
+// renderPairingPanel draws "Paired devices" on the Status page. It lists
 // the devices paired with the agent that served this app, so it hides while a
 // peer is being viewed: that peer keeps its own list.
 function renderPairingPanel() {

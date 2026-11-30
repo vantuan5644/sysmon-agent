@@ -630,6 +630,9 @@ func titleWord(s string) string {
 	if s == "" {
 		return ""
 	}
+	if strings.EqualFold(s, "3p") {
+		return "3P"
+	}
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
@@ -767,13 +770,15 @@ func (c *GeminiUsageChecker) Status(now time.Time) GeminiUsageStatus {
 	}
 	c.mu.RLock()
 	status := c.cached
-	if status.Rows != nil {
-		status.Rows = append([]QuotaRow(nil), status.Rows...)
-	}
+	rows := make([]QuotaRow, len(status.Rows))
+	copy(rows, status.Rows)
+	status.Rows = rows
 	if !c.liveAt.IsZero() && (status.QuotaAt == nil || !status.QuotaAt.After(c.liveAt)) {
 		at := c.liveAt
 		status.Source = "live"
-		status.Rows = append([]QuotaRow(nil), c.liveRows...)
+		liveRows := make([]QuotaRow, len(c.liveRows))
+		copy(liveRows, c.liveRows)
+		status.Rows = liveRows
 		status.QuotaAt = &at
 		status.FetchedAt = &at
 		if status.Error == geminiNoUsageYetError {
@@ -857,11 +862,16 @@ func (c *GeminiUsageChecker) Refresh(now time.Time) {
 // (which selects the parent home holding .gemini), while giving the service an
 // explicit flag/env slot for LocalSystem deployments. Any existing .gemini
 // directory activates the provider (covering Gemini CLI and Antigravity).
-func resolveGeminiConfigDir(explicit string) string {
-	return resolveGeminiConfigDirFrom(explicit, os.Getenv, homeDir)
+//
+// When no explicit path or $HOME/.gemini exists (for instance a Windows
+// LocalSystem service upgraded in place via self-update, whose command line
+// already carries -claude-config-dir or -codex-config-dir), siblings lets the
+// agent look for .gemini beside those already-configured user dotdirs.
+func resolveGeminiConfigDir(explicit string, siblings ...string) string {
+	return resolveGeminiConfigDirFrom(explicit, os.Getenv, homeDir, siblings...)
 }
 
-func resolveGeminiConfigDirFrom(explicit string, getenv func(string) string, home func() string) string {
+func resolveGeminiConfigDirFrom(explicit string, getenv func(string) string, home func() string, siblings ...string) string {
 	for _, candidate := range []string{
 		strings.TrimSpace(explicit),
 		strings.TrimSpace(getenv("SYSMON_GEMINI_CONFIG_DIR")),
@@ -874,7 +884,18 @@ func resolveGeminiConfigDirFrom(explicit string, getenv func(string) string, hom
 		return existingDir(filepath.Join(cliHome, ".gemini"))
 	}
 	if base := strings.TrimSpace(home()); base != "" {
-		return existingDir(filepath.Join(base, ".gemini"))
+		if dir := existingDir(filepath.Join(base, ".gemini")); dir != "" {
+			return dir
+		}
+	}
+	for _, sibling := range siblings {
+		sibling = strings.TrimSpace(sibling)
+		if sibling == "" {
+			continue
+		}
+		if dir := existingDir(filepath.Join(filepath.Dir(sibling), ".gemini")); dir != "" {
+			return dir
+		}
 	}
 	return ""
 }

@@ -133,7 +133,7 @@ func TestServiceWorkerCachingPolicy(t *testing.T) {
 	}
 	sw := string(data)
 	for _, needle := range []string{
-		`const STATIC_CACHE = "sysmon-static-v183"`,
+		`const STATIC_CACHE = "sysmon-static-v186"`,
 		`const STATIC_ASSET_SET = new Set(STATIC_ASSETS);`,
 		`self.skipWaiting()`,
 		`self.clients.claim()`,
@@ -415,7 +415,7 @@ func TestDashboardStatusAndSettingsUseTimeouts(t *testing.T) {
 	for _, needle := range []string{
 		`const metricsTimeoutMS = 4500;`,
 		`const auxiliaryTimeoutMS = 5000;`,
-		`const dashboardBuild = "sysmon-static-v183";`,
+		`const dashboardBuild = "sysmon-static-v186";`,
 		`const clientCheckIntervalMS = 30000;`,
 		`const clientCheckStaleAfterMS = clientCheckIntervalMS * 3;`,
 		`const clientCheckDebounceMS = 500;`,
@@ -1307,7 +1307,9 @@ func TestHiddenElementsAreActuallyHidden(t *testing.T) {
 	}
 }
 
-func TestAIUsagePageHasBothProvidersAndTokenCharts(t *testing.T) {
+// TestAIUsagePageHasProviderColumnsAndOneTokenChart pins the AI page's shape:
+// a column per provider and one stacked seven-day chart shared by all of them.
+func TestAIUsagePageHasProviderColumnsAndOneTokenChart(t *testing.T) {
 	index, err := staticFS.ReadFile("static/index.html")
 	if err != nil {
 		t.Fatal(err)
@@ -1317,9 +1319,12 @@ func TestAIUsagePageHasBothProvidersAndTokenCharts(t *testing.T) {
 		`id="claudeUsage"`,
 		`id="codexUsage"`,
 		`id="geminiUsage"`,
-		`id="claudeTokenChart"`,
-		`id="codexTokenChart"`,
-		`id="geminiTokenChart"`,
+		`id="tokenHistory"`,
+		`id="tokenChart"`,
+		`id="tokenDayDetail"`,
+		`id="claudeTokenLegend"`,
+		`id="codexTokenLegend"`,
+		`id="geminiTokenLegend"`,
 		`id="quotaPageButton" class="page-link" type="button" aria-controls="quotaPage" aria-label="AI usage"`,
 	} {
 		if !strings.Contains(string(index), needle) {
@@ -1338,6 +1343,8 @@ func TestAIUsagePageHasBothProvidersAndTokenCharts(t *testing.T) {
 		`fetchWithTimeout(hostAPIPath("gemini-usage")`,
 		`function renderTokenChart(`,
 		`payload.token_days`,
+		`function quotaRowUnused(`,
+		`function selectTokenDay(`,
 		`fetchQuota();`,
 	} {
 		if !strings.Contains(string(app), needle) {

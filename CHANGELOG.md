@@ -4,6 +4,26 @@ Versions are plain numbers. What each one changes is written here, not in its na
 The full notes of a published release are on its
 [GitHub release page](https://github.com/vantuan5644/sysmon-agent/releases).
 
+## 0.2.13 (2026-11-30)
+
+- **Gemini on more Windows installs.** A service started with only the Claude
+  or Codex directory now also finds the `.gemini` beside them. An unused
+  Antigravity bucket that reports a reset time of zero no longer reads as an
+  expired window, Gemini's `3P` bucket is spelled that way, and `/api/gemini-usage`
+  answers `"rows": []` rather than `null` when Gemini is not set up.
+- **Readable Mic and Camera buttons.** They keep the other buttons' two rows,
+  the icon over one line of text: the state on a phone (`ON · IDLE`), the
+  name and state together on a wider screen (`MIC ON · IDLE`), and a single
+  row in landscape.
+- **Fewer pages.** Paired devices moved to the Status page, so the Devices
+  page is gone, and the GPU engines panel moved from Status to History.
+- **Claude, Codex and Gemini side by side.** The AI usage page shows one
+  column per tool, with its fullest window in large type, a thin bar per
+  window, the next reset and the data's age, so all three fit on one screen.
+  The seven-day token history is one stacked chart at the bottom, on one
+  scale for all tools; tap a day to see its breakdown. Today's tokens are in
+  the page header. Windows at 0% with no reset time are left out.
+
 ## 0.2.12 (2026-11-30)
 
 - **More room for the dashboard.** A shorter header and smaller quick controls

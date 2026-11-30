@@ -57,6 +57,37 @@ func TestResolveGeminiConfigDirPrecedence(t *testing.T) {
 	if got := resolveGeminiConfigDirFrom("", getenv, home); got != defaultGemini {
 		t.Fatalf("antigravity dir = %q, want %q", got, defaultGemini)
 	}
+
+	// LocalSystem self-update fallback: when $HOME has no .gemini, discover a
+	// sibling .gemini beside an already-configured Claude/Codex user dir.
+	systemProfile := filepath.Join(base, "systemprofile")
+	userProfile := filepath.Join(base, "interactive-user")
+	userClaude := filepath.Join(userProfile, ".claude")
+	userGemini := filepath.Join(userProfile, ".gemini")
+	for _, dir := range []string{systemProfile, userClaude, userGemini} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sysHome := func() string { return systemProfile }
+	if got := resolveGeminiConfigDirFrom("", getenv, sysHome, userClaude); got != userGemini {
+		t.Fatalf("sibling fallback = %q, want %q", got, userGemini)
+	}
+	// An explicit missing path still disables Gemini instead of falling back.
+	if got := resolveGeminiConfigDirFrom(filepath.Join(base, "missing"), getenv, sysHome, userClaude); got != "" {
+		t.Fatalf("explicit missing = %q, want empty", got)
+	}
+}
+
+func TestGeminiUnconfiguredStatusSerializesEmptyRowsArray(t *testing.T) {
+	checker := newGeminiUsageChecker("")
+	data, err := json.Marshal(checker.Status(time.Now()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"rows":[]`) {
+		t.Fatalf("unconfigured status JSON = %s, want non-null empty rows array", string(data))
+	}
 }
 
 func TestResolveGeminiProjectPrecedence(t *testing.T) {
@@ -420,6 +451,11 @@ func TestScanAntigravityTranscriptsAndQuotaSnapshot(t *testing.T) {
 				"remaining_fraction": 0.80,
 				"reset_in_seconds": 10800
 			},
+			"3p-5h": {
+				"remaining_fraction": 1,
+				"reset_time": "1970-01-01T00:00:00Z",
+				"reset_in_seconds": 0
+			},
 			"disabled-bucket": {
 				"remaining_fraction": 0.10,
 				"disabled": true
@@ -440,15 +476,18 @@ func TestScanAntigravityTranscriptsAndQuotaSnapshot(t *testing.T) {
 	if status.Error != "" {
 		t.Fatalf("unexpected error: %q", status.Error)
 	}
-	if len(status.Rows) != 2 {
-		t.Fatalf("len(rows) = %d, want 2: %+v", len(status.Rows), status.Rows)
+	if len(status.Rows) != 3 {
+		t.Fatalf("len(rows) = %d, want 3: %+v", len(status.Rows), status.Rows)
 	}
-	// Ordered 5h session first, weekly second.
-	if status.Rows[0].ID != "gemini_5h" || status.Rows[0].Label != "Gemini (5h)" || status.Rows[0].Percent != 20 || status.Rows[0].WindowSeconds != quotaFiveHourSeconds || status.Rows[0].ResetsAt == "" {
+	// Ordered 5h sessions first (3P, Gemini), weekly second; epoch-0 reset_time omitted.
+	if status.Rows[0].ID != "3p_5h" || status.Rows[0].Label != "3P (5h)" || status.Rows[0].Percent != 0 || status.Rows[0].ResetsAt != "" {
 		t.Fatalf("row[0] = %+v", status.Rows[0])
 	}
-	if status.Rows[1].ID != "gemini_weekly" || status.Rows[1].Label != "Weekly (Gemini)" || status.Rows[1].Percent != 6.2 || status.Rows[1].WindowSeconds != quotaWeekSeconds || status.Rows[1].ResetsAt != "2026-08-26T07:50:32Z" {
+	if status.Rows[1].ID != "gemini_5h" || status.Rows[1].Label != "Gemini (5h)" || status.Rows[1].Percent != 20 || status.Rows[1].WindowSeconds != quotaFiveHourSeconds || status.Rows[1].ResetsAt == "" {
 		t.Fatalf("row[1] = %+v", status.Rows[1])
+	}
+	if status.Rows[2].ID != "gemini_weekly" || status.Rows[2].Label != "Weekly (Gemini)" || status.Rows[2].Percent != 6.2 || status.Rows[2].WindowSeconds != quotaWeekSeconds || status.Rows[2].ResetsAt != "2026-08-26T07:50:32Z" {
+		t.Fatalf("row[2] = %+v", status.Rows[2])
 	}
 	if status.QuotaAgeSeconds < 115 || status.QuotaAgeSeconds > 125 {
 		t.Fatalf("QuotaAgeSeconds = %d, want ~120", status.QuotaAgeSeconds)
