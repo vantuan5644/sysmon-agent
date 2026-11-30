@@ -51,7 +51,7 @@ all of them.
   covers them all, with no SSH and nothing extra on the phone. See
   [Watch several hosts](#watch-several-hosts).
 - 🧮 **AI usage page** — an optional page with Claude Code, Codex, and Gemini CLI
-  quota and seven-day token charts. Token history comes from local files.
+  quota side by side and one stacked seven-day token chart. Token history comes from local files.
 - 🔒 **Paired devices only** — data and controls reach only the phones and browsers you
   pair with a PIN, over HTTPS. See [Pairing](#pairing).
 - ♻️ **Graceful degradation** — a sensor that can't be read shows `unavailable` with a
@@ -361,12 +361,12 @@ never reaches the browser.
 Swipe sideways or choose a page from the labeled navigation at the bottom.
 
 1. **Live** shows CPU, GPU, RAM and NET gauges. NET includes Ping and Wi-Fi band and channel when available.
-2. **History** shows recent metric peaks.
+2. **History** shows recent metric peaks, and GPU engine load where the GPU reports it.
 3. **Storage** lists local drives with capacity, temperature and throughput where available.
-4. **Devices** manages the dashboards paired with the serving agent.
-5. **Status** shows threshold alerts, host alerts and collection issues.
-6. **Apps** shows the busiest apps and processes. Tap a column header to sort.
-7. **AI** shows usage when at least one provider is configured.
+4. **Status** shows threshold alerts, host alerts and collection issues, and manages the
+   dashboards paired with the serving agent.
+5. **Apps** shows the busiest apps and processes. Tap a column header to sort.
+6. **AI** shows usage when at least one provider is configured.
 
 Above every page:
 
@@ -474,7 +474,7 @@ value keeps the saved default.
 | `-codex-config-dir` / `SYSMON_CODEX_CONFIG_DIR` | path | Codex config dir for the AI usage page (default `$CODEX_HOME`, then `$HOME/.codex`; missing = Codex section hidden) |
 | `-codex-quota-poll` / `SYSMON_CODEX_QUOTA_POLL` | bool, off | refresh Codex quota every 5 min through the installed Codex CLI |
 | `-codex-binary` / `SYSMON_CODEX_BINARY` | path | Codex CLI used by the poll (default: `codex` on `PATH`) |
-| `-gemini-config-dir` / `SYSMON_GEMINI_CONFIG_DIR` | path | Gemini CLI config dir (default `$GEMINI_CLI_HOME/.gemini`, then `$HOME/.gemini`) |
+| `-gemini-config-dir` / `SYSMON_GEMINI_CONFIG_DIR` | path | Gemini CLI config dir (default `$GEMINI_CLI_HOME/.gemini`, then `$HOME/.gemini`, then a `.gemini` beside the Claude or Codex dir) |
 | `-gemini-quota-poll` / `SYSMON_GEMINI_QUOTA_POLL` | bool, off | enable Google Cloud Code Assist quota polling |
 | `-gemini-project` / `SYSMON_GEMINI_PROJECT` | string | optional Google Cloud project ID for quota polling |
 | `-peers` / `SYSMON_PEERS` | `[name=]URL,…` | other agents to list in the host picker |
@@ -724,20 +724,27 @@ back to the default source. A toggle triggers a fresh observation at once.
 <details>
 <summary><b>AI usage page (Claude Code, Codex, and Gemini CLI)</b></summary>
 
-The AI page shows quota and rolling seven-day token history for each configured provider.
+The AI page shows one column per configured provider, side by side: the fullest quota
+window as a large percentage, a bar per window, the next reset and the data's age. Below
+them (beside them on a landscape phone) one stacked chart shows every provider's tokens
+for the last seven days on one scale; tap a day for its breakdown. The page header shows
+today's tokens. A window at 0% with no reset time, such as an unused Gemini model bucket,
+is left out.
 
 ```bash
 ./sysmon-agent -claude-config-dir ~/.claude -codex-config-dir ~/.codex -gemini-config-dir ~/.gemini
 ```
 
 Claude defaults to `$CLAUDE_CONFIG_DIR` then `$HOME/.claude`. Codex defaults to
-`$CODEX_HOME` then `$HOME/.codex`. Gemini CLI defaults to `$GEMINI_CLI_HOME/.gemini`
-then `$HOME/.gemini`. On Windows, the installer defaults to the installing user's
-profile. A LocalSystem service needs that profile's config paths passed to it.
+`$CODEX_HOME` then `$HOME/.codex`. Gemini CLI defaults to `$GEMINI_CLI_HOME/.gemini`,
+then `$HOME/.gemini`, then a `.gemini` beside the Claude or Codex directory. On
+Windows, the installer defaults to the installing user's profile. A LocalSystem
+service needs that profile's config paths passed to it.
 
-**Token charts** read local files. Claude totals come from usage records in
+**The token chart** reads local files. Claude totals come from usage records in
 `projects/**/*.jsonl`, Codex totals from `sessions/**/*.jsonl`, and Gemini CLI
-totals from token summaries in `tmp/*/chats/`. Each bar covers one local calendar day.
+totals from token summaries in `tmp/*/chats/`. Each column covers one local calendar day;
+today's is hatched while it is still filling.
 
 **Claude quota.** By default the agent makes *no network calls for this at
 all* — it reads two files Claude Code and its quota widget already maintain, `quota.json`
