@@ -187,7 +187,7 @@ const state = {
 
 const refreshOptionsMS = [250, 500, 1000, 2000];
 const panelOptions = ["all", "performance", "storage", "network", "sensors", "gpu"];
-const dashboardBuild = "sysmon-static-v187";
+const dashboardBuild = "sysmon-static-v188";
 const netRingReferenceBytesPerSecond = 125000000;
 const netRingWarnPercent = 90;
 // clockRingReferenceMHz is the fallback ceiling for the CPU inner ring when the
@@ -969,17 +969,17 @@ async function refreshNow() {
 
 // updateCheckTimeoutMS covers the agent's answer to POST /api/update/check:
 // its own 15 s budget for GitHub, plus up to as long again when a check it
-// was already making has to finish first.
-const updateCheckTimeoutMS = 40 * 1000;
+// was already making has to finish first, plus the relay's hop for a peer.
+const updateCheckTimeoutMS = 45 * 1000;
 
-// canCheckForUpdates says whether a status-strip tap also asks this agent to
-// check for a newer release now. Only on the agent that served the app (a
-// peer checks its own), only for a release build (a dev build has nothing to
-// compare with), and only for a device that may write: a view-only browser on
-// the host would be refused, and a refresh tap must not open the PIN form.
+// canCheckForUpdates says whether a status-strip tap also asks the host in
+// view to check for a newer release now: this agent, or a peer through the
+// relay (each host checks its own release). Only for a release build (a dev
+// build has nothing to compare with), and only for a device that may write: a
+// view-only browser on the host would be refused, and a refresh tap must not
+// open the PIN form.
 function canCheckForUpdates() {
   return (
-    !state.hostID &&
     !state.pairingViewOnly &&
     state.agentChannel === "release" &&
     !state.updateApplying &&
@@ -987,13 +987,14 @@ function canCheckForUpdates() {
   );
 }
 
-// checkForUpdates posts the tap's update check. It resolves to null when there
-// is nothing to say (the agent has the check turned off, or is too old to
-// have the route), else to { update, asked } or { failed, error }.
+// checkForUpdates posts the tap's update check to the host in view. It
+// resolves to null when there is nothing to say (the agent has the check
+// turned off, or is too old to have the route), else to { update, asked } or
+// { failed, error }.
 async function checkForUpdates() {
   try {
     const response = await fetchWithTimeout(
-      "/api/update/check",
+      hostAPIPath("update/check"),
       { method: "POST", headers: { "Content-Type": "application/json" }, body: "" },
       updateCheckTimeoutMS,
     );
@@ -1022,9 +1023,16 @@ function undismissUpdate(update) {
     return;
   }
   try {
-    window.localStorage?.removeItem(updateDismissedKeyPrefix + latest);
+    window.localStorage?.removeItem(updateDismissedKey(latest));
   } catch {
   }
+}
+
+// updateDismissedKey names this browser's dismissal of one release on the host
+// in view. The agent that served the app keeps the key it always had; a
+// peer's adds its id, so closing one host's banner leaves the others' alone.
+function updateDismissedKey(latest) {
+  return state.hostID ? `${updateDismissedKeyPrefix}${state.hostID}:${latest}` : updateDismissedKeyPrefix + latest;
 }
 
 // updateCheckMessage is what the status strip says after the tap's check.
@@ -1448,17 +1456,18 @@ function renderStatusIssues(status) {
 }
 
 // renderPeerStatus applies a peer's /api/status. Only what describes that
-// host carries over: its controls, its build badge, its warn thresholds. The
-// app shell, display settings, client checks and self-update all belong to
-// the agent that served this app, so the peer's view of them is ignored. A
-// peer on an older build is normal and leaves this app's shell alone.
+// host carries over: its controls, its build badge, its warn thresholds and
+// its update notice, whose Update tap the relay forwards to it. The app
+// shell, display settings and client checks belong to the agent that served
+// this app, so the peer's view of them is ignored. A peer on an older build
+// is normal and leaves this app's shell alone.
 function renderPeerStatus(status) {
   const thresholds = status?.settings?.thresholds;
   state.hostThresholds = thresholds ? normalizeThresholds(thresholds) : null;
   applyControlCapabilities(status?.controls);
   renderAgentVersion(status);
   renderBuildToken(status);
-  hideUpdatePanel();
+  renderUpdatePanel(status);
   state.staleDashboardBuild = "";
   state.statusIssueMessages = [];
   renderIssuesPanel();
@@ -1475,10 +1484,30 @@ function hideUpdatePanel() {
   $("updateAnnouncement").textContent = "";
 }
 
-function setUpdateMessage(message) {
+// setUpdateMessage shows the notice's text. `host`, when given, is the peer's
+// name in it, set in its own span (.update-host) together with the
+// punctuation after it, so the name moves to the next line whole: on a phone
+// a name like "living-room-pc" broke at a hyphen. The announcement stays
+// plain text.
+function setUpdateMessage(message, host = "") {
   const text = $("updateText");
   const announcement = $("updateAnnouncement");
-  if (text.textContent !== message) text.textContent = message;
+  if (text.textContent !== message) {
+    const start = host ? message.indexOf(host) : -1;
+    if (start < 0) {
+      text.textContent = message;
+    } else {
+      let end = start + host.length;
+      while (end < message.length && message[end] !== " ") {
+        end += 1;
+      }
+      const name = document.createElement("span");
+      name.className = "update-host";
+      name.textContent = message.slice(start, end);
+      text.textContent = "";
+      text.append(message.slice(0, start), name, message.slice(end));
+    }
+  }
   if (announcement.textContent !== message) announcement.textContent = message;
 }
 
@@ -1763,6 +1792,11 @@ function resetHostView() {
   paintSpeakerControl();
   setPressed($("micCtl"), false);
   setPressed($("cameraCtl"), false);
+  // The update notice and its wait belong to the host being left. An update
+  // already sent carries on there; switching back shows how it went.
+  endUpdateApplying();
+  state.updateLastApplyAt = "";
+  state.updateCheckUnsupported = false;
   hideUpdatePanel();
   render({ hostname: currentHostLabel() });
   // A switch is a load: show "--" like the first paint. An empty frame
@@ -2183,12 +2217,23 @@ function renderUpdatePanel(status) {
     state.agentVersion !== state.updateApplyingFromVersion
   ) {
     endUpdateApplying();
+    // A peer's new version does not reload this app, so say it landed.
+    if (state.hostID) {
+      showTransientStatus(`${currentHostLabel()} updated to ${state.agentVersion}`);
+    }
   }
 
   if (state.updateApplying) {
     panel.hidden = false;
-    const message = latest ? `Updating to ${latest}.` : "Updating Sysmon.";
-    setUpdateMessage(`${message} The dashboard will reload automatically.`);
+    if (state.hostID) {
+      // The app belongs to the agent that served it, so a peer's update leaves
+      // it as it is; the notice closes when the peer reports the new version.
+      const host = currentHostLabel();
+      setUpdateMessage(latest ? `Updating ${host} to ${latest}.` : `Updating ${host}.`, host);
+    } else {
+      const message = latest ? `Updating to ${latest}.` : "Updating Sysmon.";
+      setUpdateMessage(`${message} The dashboard will reload automatically.`);
+    }
     panel.classList.add("update-applying");
     // Only the apply button is disabled. The dismiss × stays live: if the agent
     // never comes back, this box is the user's only way out of it.
@@ -2199,7 +2244,7 @@ function renderUpdatePanel(status) {
   state.updateLastApplyAt = lastApplyAt;
   const supported = status?.update_check_supported === true;
   const command = String(status?.update_command || "").trim();
-  const dismissed = latest !== "" && readStoredBoolean(updateDismissedKeyPrefix + latest);
+  const dismissed = latest !== "" && readStoredBoolean(updateDismissedKey(latest));
   if (!available || (!supported && command === "") || dismissed) {
     hideUpdatePanel();
     if (applyBtn) applyBtn.disabled = false;
@@ -2208,8 +2253,10 @@ function renderUpdatePanel(status) {
 
   panel.hidden = false;
   if (applyBtn) applyBtn.disabled = false;
+  const host = state.hostID ? currentHostLabel() : "";
+  const forHost = host ? ` for ${host}` : "";
   if (!supported) {
-    setUpdateMessage(`Sysmon ${latest} is available. Run this command on the host.`);
+    setUpdateMessage(`Sysmon ${latest} is available${forHost}. Run this command on the host.`, host);
     if (commandEl) {
       commandEl.textContent = command;
       commandEl.hidden = false;
@@ -2217,15 +2264,18 @@ function renderUpdatePanel(status) {
     if (applyBtn) applyBtn.hidden = true;
     return;
   }
-  setUpdateMessage(`Sysmon ${latest} is available.`);
+  setUpdateMessage(`Sysmon ${latest} is available${forHost}.`, host);
 }
 
-// sendUpdate triggers the in-dashboard self-update: POST /api/update with an
-// empty body, then on 202 flip into the "Updating..." state and wait for the
-// existing dashboard-build staleness reload (the new binary's /api/status
-// reports a new dashboard_build, the service worker evicts the cached shell,
-// and the dashboard reloads). Non-202 outcomes are surfaced in the banner so
-// the user can see why it refused (501 unsupported, 409 disabled, 502 network).
+// sendUpdate triggers the in-dashboard self-update of the host in view: POST
+// /api/update with an empty body, or the relay's /api/hosts/<id>/update for a
+// peer, then on 202 flip into the "Updating..." state. For this agent that
+// waits for the existing dashboard-build staleness reload (the new binary's
+// /api/status reports a new dashboard_build, the service worker evicts the
+// cached shell, and the dashboard reloads); for a peer it waits for the
+// peer's status to report the new version. Non-202 outcomes are surfaced in
+// the banner so the user can see why it refused (501 unsupported, 409
+// disabled, 502 network).
 async function sendUpdate() {
   if (openViewOnlyPairing()) {
     return;
@@ -2235,15 +2285,20 @@ async function sendUpdate() {
   }
   const applyBtn = $("updateApplyBtn");
   if (applyBtn) applyBtn.disabled = true;
+  const generation = state.hostGeneration;
   beginUpdateApplying();
   renderUpdatePanel({ update: { available: true, latest_version: state.updateLatestVersion, url: state.updateURL } });
   try {
     const response = await fetchWithTimeout(
-      "/api/update",
+      hostAPIPath("update"),
       { method: "POST", headers: { "Content-Type": "application/json" }, body: "" },
       updateRequestTimeoutMS,
     );
     const decision = await response.json().catch(() => ({}));
+    if (!isCurrentHost(generation)) {
+      // Another host is in view now; the switch already ended this wait.
+      return;
+    }
     if (response.status === 202) {
       renderUpdatePanel({ update: { available: true, latest_version: decision?.latest_version || state.updateLatestVersion } });
       scheduleUpdatePoll();
@@ -2252,6 +2307,9 @@ async function sendUpdate() {
     endUpdateApplying();
     showUpdateError(decision, response.status);
   } catch (error) {
+    if (!isCurrentHost(generation)) {
+      return;
+    }
     endUpdateApplying();
     showUpdateError({ error: error?.message || "request failed" }, 0);
   }
@@ -2264,9 +2322,10 @@ const updateApplyWatchdogMS = 5 * 60 * 1000;
 
 // updateRequestTimeoutMS covers the agent's own budget for POST /api/update
 // (a two-minute download plus the helper start on Windows; on Linux up to 15 s
-// for the root updater to take the request). The auxiliary 5 s budget cut a
-// slow download short and reported a failure for an update still under way.
-const updateRequestTimeoutMS = 140 * 1000;
+// for the root updater to take the request), plus the relay's hop for a peer.
+// The auxiliary 5 s budget cut a slow download short and reported a failure
+// for an update still under way.
+const updateRequestTimeoutMS = 150 * 1000;
 
 // beginUpdateApplying enters the applying state and arms the escape hatch. The
 // watchdog is armed here rather than in scheduleUpdatePoll so it covers every
@@ -2380,7 +2439,7 @@ function dismissUpdate() {
   state.updateAvailable = false;
   const latest = state.updateLatestVersion;
   if (latest) {
-    writeStoredBoolean(updateDismissedKeyPrefix + latest, true);
+    writeStoredBoolean(updateDismissedKey(latest), true);
   }
 }
 

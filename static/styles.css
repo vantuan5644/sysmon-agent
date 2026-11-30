@@ -2158,6 +2158,14 @@ body.host-remote .host-controls {
   line-height: 1.3;
 }
 
+/* A host name in the notice (setUpdateMessage) moves to the next line whole:
+   on a phone a name like "living-room-pc" broke at a hyphen. One longer than the whole
+   line still wraps inside it. */
+.update-host {
+  display: inline-block;
+  max-width: 100%;
+}
+
 /* The command to run on the host when the dashboard has no Update button there
    (Linux before `sysmon-agent -update-setup`). A tap selects all of it, ready
    to copy. */

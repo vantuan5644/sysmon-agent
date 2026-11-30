@@ -55,6 +55,10 @@ const (
 	peerRelayMetricsTimeout = 4 * time.Second
 	peerRelayReadTimeout    = 4500 * time.Millisecond
 	peerRelayControlTimeout = controlTimeout + time.Second
+	// The update relays wait for the peer's own budget for the route they
+	// forward to, plus a little for the hop.
+	peerRelayUpdateTimeout      = updateApplyBudget + 5*time.Second
+	peerRelayUpdateCheckTimeout = updateCheckBudget + 5*time.Second
 	// peerStreamIdleLimit ends a relayed stream whose peer has gone silent. A
 	// live agent writes a keepalive every streamKeepaliveInterval even when
 	// nothing changes, so three missed keepalives is a dead peer.
@@ -71,9 +75,9 @@ const (
 )
 
 // peerRelayRoutes are the read routes a dashboard may fetch from a peer. The
-// stream and control relays are registered separately. Settings, client
-// checks and self-update are deliberately absent: those belong to the agent
-// serving the app (they describe the viewing device, or replace this binary).
+// stream, control and update relays are registered separately. Settings and
+// client checks are deliberately absent: they describe the viewing device,
+// so they belong to the agent serving the app.
 var peerRelayRoutes = map[string]string{
 	"metrics":      "/api/metrics",
 	"status":       "/api/status",
@@ -1169,6 +1173,48 @@ func (r *peerRegistry) serveRelayControl(w http.ResponseWriter, req *http.Reques
 	ctx, cancel := context.WithTimeout(req.Context(), peerRelayControlTimeout)
 	defer cancel()
 	upstream, err := http.NewRequestWithContext(ctx, http.MethodPost, peerURL(&target.base, "/api/control"), bytes.NewReader(body))
+	if err != nil {
+		writeRelayError(w, target, err)
+		return
+	}
+	upstream.Header.Set("Content-Type", "application/json")
+	upstream.Header.Set("Accept", "application/json")
+	upstream.Header.Set("Origin", peerOrigin(target.base))
+	r.forwardJSON(w, upstream, target)
+}
+
+// serveRelayUpdate forwards the Update tap to the peer in view, so a phone
+// pinned to one agent can update every host it shows. It is the peer's own
+// POST /api/update: the peer asks GitHub, downloads its own platform's
+// release and checks its published SHA-256, and nothing from the dashboard
+// or from this agent says what it installs. The request must pass this
+// agent's own guards first (same origin and an empty body; pairing has
+// already run), and the forwarded one carries the peer's own origin, as the
+// control relay's does. A peer that refuses this agent answers 423 here,
+// which asks for its PIN. The peer's answer and status code pass through.
+func (r *peerRegistry) serveRelayUpdate(w http.ResponseWriter, req *http.Request) {
+	r.serveRelayEmptyPost(w, req, "/api/update", "self-update", peerRelayUpdateTimeout)
+}
+
+// serveRelayUpdateCheck forwards the status-strip tap's update check to the
+// peer in view, which asks GitHub about its own release.
+func (r *peerRegistry) serveRelayUpdateCheck(w http.ResponseWriter, req *http.Request) {
+	r.serveRelayEmptyPost(w, req, "/api/update/check", "the update check", peerRelayUpdateCheckTimeout)
+}
+
+func (r *peerRegistry) serveRelayEmptyPost(w http.ResponseWriter, req *http.Request, path, what string, timeout time.Duration) {
+	if !emptySameOriginPost(w, req, what) {
+		return
+	}
+	target, ok := r.resolve(req.Context(), req.PathValue("id"))
+	if !ok {
+		writeUnknownHost(w)
+		return
+	}
+	allowSlowResponse(w, timeout+time.Second)
+	ctx, cancel := context.WithTimeout(req.Context(), timeout)
+	defer cancel()
+	upstream, err := http.NewRequestWithContext(ctx, http.MethodPost, peerURL(&target.base, path), http.NoBody)
 	if err != nil {
 		writeRelayError(w, target, err)
 		return

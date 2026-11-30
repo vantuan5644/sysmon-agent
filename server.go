@@ -208,8 +208,9 @@ func newHTTPHandlerWithController(collector MetricsCollector, static fs.FS, stat
 	// Host switching (peers.go). GET /api/hosts lists this agent plus the
 	// peers it knows; ?refresh=1 asks for a rescan (rate-limited). The
 	// /api/hosts/{id}/... routes relay to a known peer by id; the address
-	// always comes from the registry. Only the control relay mutates
-	// anything, and it gets the same same-origin check here as /api/control.
+	// always comes from the registry. The control and update relays are the
+	// only ones that act on a peer, and each gets the same guards here as the
+	// route it forwards to (/api/control, /api/update, /api/update/check).
 	mux.HandleFunc("GET /api/hosts", func(w http.ResponseWriter, r *http.Request) {
 		registry := state.PeerRegistry()
 		if registry == nil {
@@ -221,6 +222,8 @@ func newHTTPHandlerWithController(collector MetricsCollector, static fs.FS, stat
 	mux.HandleFunc("GET /api/hosts/{id}/stream", withPeerRegistry(state, (*peerRegistry).serveRelayStream))
 	mux.HandleFunc("GET /api/hosts/{id}/{route}", withPeerRegistry(state, (*peerRegistry).serveRelayRead))
 	mux.HandleFunc("POST /api/hosts/{id}/control", withPeerRegistry(state, (*peerRegistry).serveRelayControl))
+	mux.HandleFunc("POST /api/hosts/{id}/update", withPeerRegistry(state, (*peerRegistry).serveRelayUpdate))
+	mux.HandleFunc("POST /api/hosts/{id}/update/check", withPeerRegistry(state, (*peerRegistry).serveRelayUpdateCheck))
 	// Pairs this agent with a peer that requires pairing (peer_tokens.go).
 	mux.HandleFunc("POST /api/hosts/{id}/pair", withPeerRegistry(state, (*peerRegistry).serveRelayPair))
 	mux.HandleFunc("GET /api/settings", func(w http.ResponseWriter, r *http.Request) {
@@ -338,7 +341,8 @@ func newHTTPHandlerWithController(collector MetricsCollector, static fs.FS, stat
 	// -update-setup, other OSes); 409 if the check is disabled, an update is
 	// already under way or nothing is newer; 502 on network / checksum /
 	// missing-asset failure; 500 if the helper could not start or the root
-	// updater did not take the request.
+	// updater did not take the request. A dashboard viewing another host
+	// reaches that host's route through POST /api/hosts/{id}/update.
 	mux.HandleFunc("POST /api/update", func(w http.ResponseWriter, r *http.Request) {
 		// Empty body is the only accepted request; reject any JSON to keep the
 		// trust surface minimal (no caller-supplied data drives the swap).
@@ -351,7 +355,8 @@ func newHTTPHandlerWithController(collector MetricsCollector, static fs.FS, stat
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "update checker is not available"})
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), updateDownloadTimeout+updateApplySpawnTimeout+5*time.Second)
+		allowSlowResponse(w, updateApplyBudget+time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), updateApplyBudget)
 		defer cancel()
 		decision, err := checker.ApplyNow(ctx)
 		switch {
@@ -378,8 +383,9 @@ func newHTTPHandlerWithController(collector MetricsCollector, static fs.FS, stat
 	// POST /api/update/check is the status-strip tap: ask GitHub for the
 	// latest release now instead of at the next daily check. It shares the
 	// guards of /api/update (same origin, empty body, a paired device when
-	// pairing is required) and is left out of the peer relay, since each agent
-	// checks its own release. GitHub is asked at most once a minute
+	// pairing is required). Each agent checks its own release; a dashboard
+	// viewing another host asks that host through
+	// POST /api/hosts/{id}/update/check. GitHub is asked at most once a minute
 	// (updateCheckRequestGap); a tap inside that is answered from the last
 	// ask, with asked false. 200 with the update status /api/status now
 	// serves; 409 when the check is off or this is a dev build, neither of
@@ -396,7 +402,8 @@ func newHTTPHandlerWithController(collector MetricsCollector, static fs.FS, stat
 		}
 		// A check already asking GitHub can hold this one for its own
 		// updateRequestTimeout before this one gets the answer.
-		ctx, cancel := context.WithTimeout(r.Context(), 2*updateRequestTimeout+5*time.Second)
+		allowSlowResponse(w, updateCheckBudget+time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), updateCheckBudget)
 		defer cancel()
 		status, asked, err := checker.CheckOnRequest(ctx)
 		status.LastApply = lastUpdaterResult()
@@ -448,6 +455,24 @@ func emptySameOriginPost(w http.ResponseWriter, r *http.Request, what string) bo
 		return false
 	}
 	return true
+}
+
+// updateApplyBudget bounds POST /api/update: a two-minute download and the
+// helper start on Windows, or the root updater taking the request on Linux.
+// updateCheckBudget bounds POST /api/update/check: one GitHub ask, plus as long
+// again when a check already under way has to finish first.
+const (
+	updateApplyBudget = updateDownloadTimeout + updateApplySpawnTimeout + 5*time.Second
+	updateCheckBudget = 2*updateRequestTimeout + 5*time.Second
+)
+
+// allowSlowResponse lifts the server's 10-second WriteTimeout (serveAgent) for
+// one response that may legitimately take longer, so the answer still reaches
+// the dashboard. The update routes need it: past those 10 seconds the server
+// dropped the connection, and the dashboard reported a failure for an update
+// that was still under way. A recorder in tests has no deadline to set.
+func allowSlowResponse(w http.ResponseWriter, budget time.Duration) {
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(budget))
 }
 
 func withPeerRegistry(state *RuntimeState, handle func(*peerRegistry, http.ResponseWriter, *http.Request)) http.HandlerFunc {

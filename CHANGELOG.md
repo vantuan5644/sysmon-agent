@@ -4,6 +4,20 @@ Versions are plain numbers. What each one changes is written here, not in its na
 The full notes of a published release are on its
 [GitHub release page](https://github.com/vantuan5644/sysmon-agent/releases).
 
+## 0.2.15 (2026-11-30)
+
+- **Update any host from the dashboard that is viewing it.** With another
+  host picked in the host switcher, its update notice shows, names that host,
+  and its Update button updates that host. Tapping the status strip checks
+  that host for a new release too. One phone pinned to one agent can now keep
+  every host current. The host still downloads its own release and checks its
+  published SHA-256 itself, and a host that asks for a PIN asks for it first.
+  Closing one host's update notice no longer hides another's.
+- **Slow updates no longer report a failure.** An update whose download took
+  longer than 10 seconds had its connection cut by the agent's own time limit,
+  so the dashboard said it failed while it was still installing. The update
+  and update-check answers now wait as long as the update itself may take.
+
 ## 0.2.14 (2026-11-30)
 
 - **Even text on the Live cards.** The NET gauge's download unit and upload
