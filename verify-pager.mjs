@@ -302,8 +302,13 @@ window.addEventListener("load", function () {
       var rect = document.getElementById(id).getBoundingClientRect();
       return document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2).closest("button").id;
     }),
+    topActions: Array.from(document.querySelectorAll(".top-actions .button"), function (button) {
+      var rect = button.getBoundingClientRect();
+      return { width: rect.width, height: rect.height };
+    }),
     platformFits: platformFits,
     controlsInPager: !!controls.closest("#pager"),
+    controlsHeight: controls.getBoundingClientRect().height,
     controlsBottom: controls.getBoundingClientRect().bottom,
     pagerTop: pager.getBoundingClientRect().top,
     controls: Array.from(controls.querySelectorAll(".control-btn")).map(function (button) {
@@ -313,11 +318,24 @@ window.addEventListener("load", function () {
       var textRange = document.createRange();
       textRange.selectNodeContents(label);
       var textRect = textRange.getBoundingClientRect();
-      var glyphRect = button.querySelector(".control-glyph").getBoundingClientRect();
-      var horizontal = getComputedStyle(button).flexDirection === "row";
-      var groupCenter = horizontal ? (glyphRect.left + labelRect.right) / 2 : (glyphRect.left + glyphRect.right) / 2;
+      var parts = Array.from(button.children, function (part) { return part.getBoundingClientRect(); });
+      var groupLeft = Math.min(...parts.map(function (part) { return part.left; }));
+      var groupRight = Math.max(...parts.map(function (part) { return part.right; }));
+      var indicator = button.querySelector(".mic-live-bars, .camera-live-dot");
+      var indicatorFits = true;
+      if (indicator) {
+        var marker = indicator.getBoundingClientRect();
+        indicatorFits = marker.width > 0 && marker.height > 0 &&
+          marker.left >= rect.left && marker.right <= rect.right &&
+          marker.top >= rect.top && marker.bottom <= rect.bottom &&
+          parts.slice(1).every(function (part) {
+            return marker.right <= part.left || marker.left >= part.right ||
+              marker.bottom <= part.top || marker.top >= part.bottom;
+          });
+      }
       return { textCenterOffset: (textRect.left + textRect.right - labelRect.left - labelRect.right) / 2,
-        groupCenterOffset: groupCenter - (rect.left + rect.right) / 2, left: rect.left, right: rect.right, width: rect.width, height: rect.height,
+        groupCenterOffset: (groupLeft + groupRight - rect.left - rect.right) / 2,
+        left: rect.left, right: rect.right, width: rect.width, height: rect.height, indicatorFits: indicatorFits,
         labelWidth: label.clientWidth, labelContentWidth: label.scrollWidth,
         labelHeight: label.clientHeight, labelContentHeight: label.scrollHeight };
     }),
@@ -506,6 +524,9 @@ function assertPagerInvariants(m) {
       m.actionTargets.join(",") !== "alertsChip,dimBtn,shiftBtn,wakeBtn,pauseBtn") {
     throw new Error("Header refresh target intercepts a separate action or misses machine details");
   }
+  if (m.topActions.length !== 4 || m.topActions.some(({ width, height }) => width < 30 || height < 30 || height > 32)) {
+    throw new Error("Header buttons are outside their compact touch dimensions: " + JSON.stringify(m.topActions));
+  }
   const header = m.header;
   if (!header.inHeader || header.identityRight > header.statusLeft ||
       header.statusRight > m.viewportWidth || header.identityBottom <= header.statusTop ||
@@ -542,12 +563,16 @@ function assertPagerInvariants(m) {
   if (m.controlsInPager || m.controlsBottom > m.pagerTop + 1 || m.controls.length !== 5) {
     throw new Error("Host controls must remain above every page with five buttons");
   }
+  if (m.controlsHeight > 50) {
+    throw new Error(`Host controls take ${m.controlsHeight}px above the pager; expected at most 50px`);
+  }
   for (const button of m.controls) {
     if (Math.abs(button.textCenterOffset) > 1 || Math.abs(button.groupCenterOffset) > 1) {
       throw new Error("Control icon or text is not centered: " + JSON.stringify(button));
     }
-    if (button.left < 0 || button.right > m.viewportWidth + 1 || button.width < 40 || button.height < 36 ||
-        button.labelContentWidth > button.labelWidth + 1 || button.labelContentHeight > button.labelHeight + 1) {
+    if (button.left < 0 || button.right > m.viewportWidth + 1 || button.width < 40 || button.height < 32 ||
+        button.labelContentWidth > button.labelWidth + 1 || button.labelContentHeight > button.labelHeight + 1 ||
+        !button.indicatorFits) {
       throw new Error("Active control label or touch target does not fit: " + JSON.stringify(button));
     }
   }

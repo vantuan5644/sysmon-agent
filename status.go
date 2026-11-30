@@ -8,7 +8,7 @@ import (
 
 var agentStartedAt = time.Now().UTC()
 
-const dashboardBuild = "sysmon-static-v182"
+const dashboardBuild = "sysmon-static-v183"
 
 type AgentStatus struct {
 	Status            string              `json:"status"`

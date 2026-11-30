@@ -133,7 +133,7 @@ func TestServiceWorkerCachingPolicy(t *testing.T) {
 	}
 	sw := string(data)
 	for _, needle := range []string{
-		`const STATIC_CACHE = "sysmon-static-v182"`,
+		`const STATIC_CACHE = "sysmon-static-v183"`,
 		`const STATIC_ASSET_SET = new Set(STATIC_ASSETS);`,
 		`self.skipWaiting()`,
 		`self.clients.claim()`,
@@ -415,7 +415,7 @@ func TestDashboardStatusAndSettingsUseTimeouts(t *testing.T) {
 	for _, needle := range []string{
 		`const metricsTimeoutMS = 4500;`,
 		`const auxiliaryTimeoutMS = 5000;`,
-		`const dashboardBuild = "sysmon-static-v182";`,
+		`const dashboardBuild = "sysmon-static-v183";`,
 		`const clientCheckIntervalMS = 30000;`,
 		`const clientCheckStaleAfterMS = clientCheckIntervalMS * 3;`,
 		`const clientCheckDebounceMS = 500;`,
@@ -1116,11 +1116,11 @@ func TestCoarsePointerControlsHaveUsableTouchTargets(t *testing.T) {
 	css := string(data)
 	for _, needle := range []string{
 		`@media (pointer: coarse) {`,
-		`grid-template-columns: repeat(4, 40px);`,
+		`--top-action-size: 32px;`,
+		`min-height: var(--top-action-size);`,
 		`width: 40px;`,
 		`min-width: 40px;`,
 		`min-height: 40px;`,
-		`.status-strip {`,
 		`.metric-card {`,
 		`min-height: 118px;`,
 	} {
@@ -1142,11 +1142,10 @@ func TestNarrowDeviceHeaderKeepsHostnameUsable(t *testing.T) {
 		// The name takes what its two platform lines need, up to 55%, once
 		// the status strip has its 140px.
 		`grid-template-columns: fit-content(55%) minmax(140px, 1fr);`,
+		`grid-row: 1 / 3;`,
 		`.top-actions {`,
-		`grid-column: 1 / -1;`,
-		`grid-template-columns: repeat(4, 40px);`,
-		`.button {`,
-		`width: 40px;`,
+		`grid-column: 2;`,
+		`grid-template-columns: repeat(4, var(--top-action-size));`,
 		`min-width: 0;`,
 	} {
 		if !strings.Contains(css, needle) {
@@ -1155,16 +1154,14 @@ func TestNarrowDeviceHeaderKeepsHostnameUsable(t *testing.T) {
 	}
 
 	const (
-		viewportWidthPX = 320
-		shellPaddingPX  = 10 * 2
-		buttonGapPX     = 6 * 3
-		buttonCount     = 4
-		buttonWidthPX   = 40
+		statusColumnPX = 140
+		buttonGapPX    = 4 * 3
+		buttonCount    = 4
+		buttonWidthPX  = 32
 	)
-	contentWidth := viewportWidthPX - shellPaddingPX
 	buttonsWidth := buttonCount*buttonWidthPX + buttonGapPX
-	if buttonsWidth > contentWidth {
-		t.Fatalf("narrow header controls need %dpx but only have %dpx", buttonsWidth, contentWidth)
+	if buttonsWidth > statusColumnPX {
+		t.Fatalf("narrow header controls need %dpx but only have %dpx", buttonsWidth, statusColumnPX)
 	}
 }
 
@@ -1198,8 +1195,6 @@ func TestNarrowDeviceMetricCardsFitFourAcross(t *testing.T) {
 		`padding: 6px 4px 5px;`,
 		`.gauge {`,
 		`min-width: 0;`,
-		`.control-btn {`,
-		`padding: 0 4px;`,
 	} {
 		if !strings.Contains(css, needle) {
 			t.Fatalf("styles.css missing narrow device layout rule %q", needle)
@@ -1230,7 +1225,7 @@ func TestLandscapeDeviceFillsViewportWithGauges(t *testing.T) {
 	css := string(data)
 	// In landscape the dashboard becomes a flex column whose gauge row grows to
 	// fill the viewport height, the circles scale off the short side, and the
-	// bottom controls are tucked out of the always-on glance.
+	// host controls take up less room in the fixed area above it.
 	for _, needle := range []string{
 		`@media (orientation: landscape) and (max-height: 500px) {`,
 		`flex-direction: column;`,
@@ -1238,7 +1233,7 @@ func TestLandscapeDeviceFillsViewportWithGauges(t *testing.T) {
 		`width: min(21vw, 172px, max(0px, calc(100cqh - 110px)));`,
 		`min-width: 0;`,
 		`.host-controls {`,
-		`display: none;`,
+		`min-height: 32px;`,
 	} {
 		if !strings.Contains(css, needle) {
 			t.Fatalf("styles.css missing landscape device layout rule %q", needle)
@@ -1470,10 +1465,10 @@ func TestMobileHeaderControlsStayCompact(t *testing.T) {
 	}
 	css := string(data)
 	for _, needle := range []string{
-		`grid-template-columns: repeat(4, 34px);`,
+		`grid-template-columns: repeat(4, var(--top-action-size));`,
 		`.topbar > :first-child {`,
 		`min-width: 0;`,
-		`width: 34px;`,
+		`width: var(--top-action-size);`,
 		`touch-action: manipulation;`,
 	} {
 		if !strings.Contains(css, needle) {
