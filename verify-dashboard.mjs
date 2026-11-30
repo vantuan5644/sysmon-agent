@@ -562,7 +562,7 @@ function partialGPUFallbackMetrics() {
 function sampleStatus() {
   return {
     status: "ok",
-    dashboard_build: "sysmon-static-v187",
+    dashboard_build: "sysmon-static-v188",
     started_at: new Date(Date.now() - 3720 * 1000).toISOString(),
     uptime_seconds: 3720,
     os: "linux",
@@ -580,7 +580,7 @@ function sampleObservedStatus(clientCheck = {}) {
   const check = {
     seen: true,
     last_seen: new Date(fakeNow - 12_000).toISOString(),
-    dashboard_build: "sysmon-static-v187",
+    dashboard_build: "sysmon-static-v188",
     user_agent: "Mozilla/5.0 iPhone Mobile Safari",
     viewport_width: 390,
     viewport_height: 844,
@@ -736,10 +736,10 @@ function lastSparklineBar(id) {
   return bars[bars.length - 1];
 }
 
-function deferredResponse(body) {
+function deferredResponse(body, status = 200) {
   let resolve;
   const promise = new Promise((done) => {
-    resolve = () => done(response(body));
+    resolve = () => done(response(body, status));
   });
   return { promise, resolve };
 }
@@ -1506,7 +1506,7 @@ assert(document.getElementById("agentMeta").textContent === "up 0m / memory / ap
 context.renderStatus({ ...sampleStatus(), dashboard_build: "sysmon-static-v99" });
 assert(document.getElementById("issuesPanel").hidden === false, "stale dashboard build did not show issues panel");
 assert(document.getElementById("issuesSummary").textContent === "1 issue", "stale dashboard build issue count did not render");
-assert(document.getElementById("issuesList").children[0].textContent === "dashboard build stale: app sysmon-static-v187, server sysmon-static-v99; tap status strip to refresh app or re-add Home Screen app", "stale dashboard build issue did not render");
+assert(document.getElementById("issuesList").children[0].textContent === "dashboard build stale: app sysmon-static-v188, server sysmon-static-v99; tap status strip to refresh app or re-add Home Screen app", "stale dashboard build issue did not render");
 // A stale shell now self-heals: detecting the mismatch is enough, no tap
 // required. (The tap remains as a manual fallback.) The refresh is
 // fire-and-forget from a synchronous render, so drain more than one turn.
@@ -1554,7 +1554,7 @@ assert(document.getElementById("agentMeta").textContent === "up 1h 2m / saved / 
 assert(document.getElementById("issuesPanel").hidden === true, "matching dashboard build did not clear stale-build issue");
 context.renderStatus(sampleObservedStatus({ dashboard_build: "sysmon-static-v80" }));
 assert(document.getElementById("issuesPanel").hidden === false, "stale client-check build did not show issues panel");
-assert(document.getElementById("issuesList").children[0].textContent === "latest client check stale: client sysmon-static-v80, app sysmon-static-v187; reload or re-add Home Screen app", "stale client-check build issue did not render");
+assert(document.getElementById("issuesList").children[0].textContent === "latest client check stale: client sysmon-static-v80, app sysmon-static-v188; reload or re-add Home Screen app", "stale client-check build issue did not render");
 context.renderStatus(sampleStatus());
 context.renderStatus(sampleObservedStatus({ last_seen: new Date(fakeNow - 120_000).toISOString() }));
 assert(document.getElementById("issuesPanel").hidden === false, "stale client-check timestamp did not show issues panel");
@@ -1564,7 +1564,7 @@ context.renderStatus({
   client_check: {
     seen: true,
     last_seen: new Date(fakeNow - 1_000).toISOString(),
-    dashboard_build: "sysmon-static-v187",
+    dashboard_build: "sysmon-static-v188",
     user_agent: "Mozilla/5.0 (X11; Linux x86_64) Firefox/128.0",
     viewport_width: 1440,
     viewport_height: 900,
@@ -1574,7 +1574,7 @@ context.renderStatus({
   device_client_check: {
     seen: true,
     last_seen: new Date(fakeNow - 120_000).toISOString(),
-    dashboard_build: "sysmon-static-v187",
+    dashboard_build: "sysmon-static-v188",
     user_agent: "Mozilla/5.0 iPhone Mobile Safari",
     viewport_width: 390,
     viewport_height: 844,
@@ -1708,7 +1708,7 @@ assert(context.intervalCountForDelay(60000) === 1, "visible dashboard did not re
 assert(context.intervalCountForDelay(30000) === 1, "visible dashboard did not register the client-check timer");
 assert(context.intervalCountForDelay(5000) === 1, "visible dashboard did not register the stale-sample timer");
 assert(initialPassiveClientCheck.viewport_width === 390, "client check did not include viewport width");
-assert(initialPassiveClientCheck.dashboard_build === "sysmon-static-v187", "client check did not include current dashboard build");
+assert(initialPassiveClientCheck.dashboard_build === "sysmon-static-v188", "client check did not include current dashboard build");
 assert(initialPassiveClientCheck.viewport_height === 844, "client check did not include viewport height");
 assert(initialPassiveClientCheck.screen_width === 390, "client check did not include screen width");
 assert(initialPassiveClientCheck.screen_height === 844, "client check did not include screen height");
@@ -2424,9 +2424,9 @@ assert(document.getElementById("statusText").textContent === "Client check sent 
 runTimeouts();
 
 // --- Status-strip tap checks for updates -----------------------------------
-// On the agent that served the app, running a release, the tap also asks the
-// agent to check GitHub now (POST /api/update/check) and the strip says what
-// it found. A peer, a dev build and a view-only browser on the host are left
+// On a host running a release, the tap also asks it to check GitHub now (POST
+// /api/update/check, or the relay's route for a peer in view) and the strip
+// says what it found. A dev build and a view-only browser on the host are left
 // out, and an agent without the route is not asked again.
 const appState = (expression) => vm.runInContext(expression, context);
 let updateCheckPosts = [];
@@ -2507,7 +2507,8 @@ await tapStrip();
 assert(document.getElementById("statusText").textContent === "Client check sent (app)", "a turned-off check replaced the client-check message");
 runTimeouts();
 
-// Not asked: a view-only browser on the host, a dev build, a peer in view.
+// Not asked: a view-only browser on the host, a dev build. A peer in view is
+// asked, through the relay (see Host switching).
 updateCheckPosts = [];
 updateCheckAnswer = () => response({ asked: true, update: { available: false, latest_version: "v0.2.6" } });
 appState("state.pairingViewOnly = true");
@@ -2523,7 +2524,7 @@ runTimeouts();
 tapStatus = { ...tapStatus, version: "v0.2.6" };
 context.renderStatus(tapStatus);
 appState("state.hostID = 'peer-1'");
-assert(context.canCheckForUpdates() === false, "a peer in view would be asked for an update check");
+assert(context.canCheckForUpdates() === true, "a peer in view running a release would not be asked for its own update check");
 appState("state.hostID = ''");
 assert(context.canCheckForUpdates() === true, "the agent's own release would not be asked for an update check");
 
@@ -3781,7 +3782,7 @@ assert(!document.getElementById("micCtl").classList.contains("activity-active"),
   };
   const hostsPayload = {
     hosts: [
-      { id: "local", name: "labbox", self: true, source: "local", online: true, os: "linux", dashboard_build: "sysmon-static-v187" },
+      { id: "local", name: "labbox", self: true, source: "local", online: true, os: "linux", dashboard_build: "sysmon-static-v188" },
       { id: "peer", name: "peer", source: "tailscale", online: true, os: "windows", dashboard_build: "sysmon-static-v99", address: "peer.tailnet.example:9443" },
       { id: "gone", name: "gone", source: "configured", online: false, error: "dial: connection refused" },
     ],
@@ -3887,6 +3888,84 @@ assert(!document.getElementById("micCtl").classList.contains("activity-active"),
   assert(requested.includes("/api/settings"), "dim did not post to the local agent");
   assert(!requested.some((path) => path.startsWith("/api/hosts/peer/settings")), "dim was relayed to the peer");
   assert(context.thresholdValue("cpu_warn") === 90, "a local settings write replaced the peer's thresholds");
+
+  // The peer's own update notice: it names the peer, its Update tap and the
+  // strip's check go to the peer through the relay, the peer coming back on
+  // the new version ends the wait without reloading this app, and closing the
+  // notice is remembered for the peer alone.
+  {
+    const updatePosts = [];
+    const peerOnOld = { ...peerStatus, version: "v0.2.6", update_check_supported: true, update: { available: true, latest_version: "v0.2.7" } };
+    let currentPeerStatus = peerOnOld;
+    const relayFetch = context.fetch;
+    context.fetch = async (path, options = {}) => {
+      if (options.method === "POST" && (path === "/api/hosts/peer/update" || path === "/api/hosts/peer/update/check" || path === "/api/update" || path === "/api/update/check")) {
+        updatePosts.push(path);
+        return path.endsWith("/check")
+          ? response({ asked: true, update: { available: true, latest_version: "v0.2.7" } })
+          : response({ latest_version: "v0.2.7" }, 202);
+      }
+      if (path === "/api/hosts/peer/status") {
+        return response(currentPeerStatus);
+      }
+      return relayFetch(path, options);
+    };
+    const panel = document.getElementById("updatePanel");
+    const updateText = () => document.getElementById("updateText").textContent;
+    context.renderStatus(peerOnOld);
+    assert(panel.hidden === false, "a peer's available update was not offered");
+    assert(updateText() === "Sysmon v0.2.7 is available for peer.", `peer update notice = ${updateText()}`);
+    const hostSpan = document.getElementById("updateText").children.find((child) => child?.className === "update-host");
+    assert(hostSpan?.textContent === "peer.", "the peer's name in the update notice can break across lines");
+    assert(document.getElementById("updateAnnouncement").textContent === "Sysmon v0.2.7 is available for peer.", "the update announcement lost its plain text");
+    assert(document.getElementById("updateApplyBtn").hidden === false, "a peer that can update itself got no Update button");
+
+    await document.getElementById("updateApplyBtn").click();
+    await flushMicrotasks();
+    assert(updatePosts.length === 1 && updatePosts[0] === "/api/hosts/peer/update", `Update on a peer posted ${JSON.stringify(updatePosts)}, want the relay's route only`);
+    assert(panel.classList.contains("update-applying"), "a peer's accepted update did not show the wait");
+    assert(updateText() === "Updating peer to v0.2.7.", `peer update wait = ${updateText()}`);
+
+    currentPeerStatus = { ...peerOnOld, version: "v0.2.7", update: { available: false, latest_version: "v0.2.7" } };
+    context.renderStatus(currentPeerStatus);
+    assert(panel.hidden === true, "the peer reporting its new version did not end the wait");
+    assert(document.getElementById("statusText").textContent === "peer updated to v0.2.7", `status after a peer update = ${document.getElementById("statusText").textContent}`);
+    assert(context.reloadCount() === reloadsBefore, "a peer's update reloaded this app");
+
+    currentPeerStatus = peerOnOld;
+    context.renderStatus(peerOnOld);
+    updatePosts.length = 0;
+    await document.getElementById("statusStrip").click();
+    for (let i = 0; i < 6; i += 1) {
+      await flushMicrotasks();
+    }
+    assert(updatePosts.length === 1 && updatePosts[0] === "/api/hosts/peer/update/check", `the strip's check posted ${JSON.stringify(updatePosts)}, want the relay's route only`);
+    runTimeouts();
+
+    await document.getElementById("updateDismissBtn").click();
+    assert(panel.hidden === true, "the x did not close the peer's notice");
+    assert(localStorageValues.get("sysmon:update-dismissed-peer:v0.2.7") === "1", "closing the peer's notice was not remembered for the peer");
+    assert(!localStorageValues.has("sysmon:update-dismissed-v0.2.7"), "closing the peer's notice also closed this agent's");
+    context.renderStatus(peerOnOld);
+    assert(panel.hidden === true, "the peer's closed notice came back");
+
+    // An Update sent just before a switch must not paint the next host.
+    localStorageValues.delete("sysmon:update-dismissed-peer:v0.2.7");
+    context.renderStatus(peerOnOld);
+    const slowUpdate = deferredResponse({ latest_version: "v0.2.7" }, 202);
+    context.fetch = async (path, options = {}) => (path === "/api/hosts/peer/update" ? slowUpdate.promise : relayFetch(path, options));
+    const sent = document.getElementById("updateApplyBtn").click();
+    await flushMicrotasks();
+    context.selectHost("local");
+    slowUpdate.resolve();
+    await sent;
+    await flushMicrotasks();
+    assert(!panel.classList.contains("update-applying"), "a peer's Update answered after the switch put the local host into its wait");
+    assert(appState("state.updateApplying") === false, "the switch left the peer's update wait running");
+    context.fetch = relayFetch;
+    context.selectHost("peer");
+    await flushMicrotasks();
+  }
 
   requested.length = 0;
   context.selectHost("local");

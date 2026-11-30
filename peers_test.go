@@ -374,10 +374,14 @@ func TestRelayRefusesUnknownHostsAndRoutes(t *testing.T) {
 			t.Errorf("GET %s = %d, want 404", path, rec.Code)
 		}
 	}
+	// Settings describe the viewing device, so a write is never relayed. The
+	// update relays are their own routes (peers_update_test.go).
 	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/hosts/alpha/update", nil))
-	if rec.Code == http.StatusOK || rec.Code == http.StatusAccepted {
-		t.Errorf("POST relayed update = %d, want it refused", rec.Code)
+	settingsWrite := httptest.NewRequest(http.MethodPost, "/api/hosts/alpha/settings", strings.NewReader(`{"dim":true}`))
+	settingsWrite.Header.Set("Origin", "https://example.com")
+	handler.ServeHTTP(rec, settingsWrite)
+	if rec.Code < 400 {
+		t.Errorf("POST relayed settings = %d, want it refused", rec.Code)
 	}
 }
 

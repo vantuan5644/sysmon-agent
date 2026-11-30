@@ -115,13 +115,16 @@ func TestPairingRefusesUnpairedNetworkClients(t *testing.T) {
 		}
 	}
 	for path, body := range map[string]string{
-		"/api/control":      `{"action":"lock_screen"}`,
-		"/api/settings":     `{"dim":true}`,
-		"/api/update":       "",
-		"/api/update/check": "",
-		"/api/client-check": `{}`,
-		"/api/pair/window":  "",
-		"/api/pair/logout":  "",
+		"/api/control":                `{"action":"lock_screen"}`,
+		"/api/settings":               `{"dim":true}`,
+		"/api/update":                 "",
+		"/api/update/check":           "",
+		"/api/hosts/abc/control":      `{"action":"lock_screen"}`,
+		"/api/hosts/abc/update":       "",
+		"/api/hosts/abc/update/check": "",
+		"/api/client-check":           `{}`,
+		"/api/pair/window":            "",
+		"/api/pair/logout":            "",
 	} {
 		if rec := serve(handler, networkRequest(http.MethodPost, path, body)); rec.Code != http.StatusUnauthorized {
 			t.Errorf("POST %s = %d, want 401", path, rec.Code)
