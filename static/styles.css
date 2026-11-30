@@ -1144,20 +1144,12 @@ body.host-remote .host-controls {
   line-height: 1.05;
 }
 
-#netUnit {
-  font-size: min(0.88rem, 9cqw);
-}
-
+/* NET's centre has three lines, and they use the same two sizes as every
+   other gauge: the download unit above the number and the upload rate below
+   it are both .gauge-sub. Only the gap closes, to keep the three lines inside
+   the inner ring. */
 #netGauge .gauge-center {
   gap: 0;
-}
-
-#netSub {
-  font-size: min(1.05rem, 11cqw);
-}
-
-.net-rate-unit {
-  font-size: 0.8em;
 }
 
 .gauge.unavailable {
@@ -1226,8 +1218,9 @@ body.host-remote .host-controls {
 /* The card's main reading (CPU/GPU temperature and power, RAM swap, NET
    latency): one bold line. The size is a design size per layout
    (--detail-size) capped by the card's width, so it shrinks instead of
-   wrapping. Every glyph is 0.6em and each space 0.2em less (word-spacing):
-   NET uses its own smaller cap to fit a ping reading with packet loss. */
+   wrapping. Every glyph is 0.6em and each space 0.2em less (word-spacing).
+   NET's ping is the same size as the other cards' readings, and only a ping
+   with packet loss appended takes the smaller cap (.net-latency-loss). */
 .card-detail {
   --detail-size: 1.02rem;
   color: var(--text);
@@ -1258,8 +1251,14 @@ body.host-remote .host-controls {
 }
 
 .net-latency {
-  font-size: min(1em, 7.15cqw);
   line-height: 1;
+}
+
+/* "Ping 1999ms · 99.9% loss" is 24 cells less 4 spaces, 13.6em, too wide
+   for .card-detail's 9.4cqw; 7.15cqw keeps it whole. Without the loss text
+   ("Ping 1999ms", 6.4em) the row keeps the shared size. */
+.net-latency-loss {
+  font-size: min(1em, 7.15cqw);
 }
 
 /* The card's second reading (busy threads, GPU hotspot/VRAM, RAM pressure
@@ -2100,20 +2099,23 @@ body.host-remote .host-controls {
   color: var(--warn);
 }
 
-/* Anchor the update notice above the navigation without resizing the pager. */
+/* Anchor the update notice above the navigation without resizing the pager,
+   centred over it like the nav's links. The text and the buttons share one
+   centre line, so a one-line message sits level with the button labels. */
 .update-panel {
   position: absolute;
   z-index: 30;
-  inset-inline-end: 0;
+  inset-inline: 0;
   bottom: calc(100% + 8px);
   width: min(100%, 28rem);
   max-height: 45svh;
   overflow-y: auto;
-  margin: 0;
+  margin: 0 auto;
+  padding: 8px 8px 8px 12px;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
   border-color: #2f4f7a;
   background: #0f1620;
   box-shadow: 0 8px 24px rgb(0 0 0 / 45%);
@@ -2146,10 +2148,14 @@ body.host-remote .host-controls {
   min-width: 0;
 }
 
+/* The dashboard's own text size and weight; at the inherited 1rem and 400 it
+   read as a different typeface from everything around it. */
 .update-text {
   color: #cdd9e5;
+  font-size: 0.85rem;
+  font-weight: 650;
   overflow-wrap: anywhere;
-  line-height: 1.25;
+  line-height: 1.3;
 }
 
 /* The command to run on the host when the dashboard has no Update button there
@@ -2185,9 +2191,11 @@ body.host-remote .host-controls {
   color: #050709;
   border-radius: 6px;
   min-height: 36px;
-  padding: 4px 10px;
+  padding: 0 14px;
   font: inherit;
-  font-weight: 600;
+  font-size: 0.85rem;
+  font-weight: 700;
+  line-height: 1;
   cursor: pointer;
   touch-action: manipulation;
 }
@@ -2211,7 +2219,7 @@ body.host-remote .host-controls {
   min-width: 36px;
   min-height: 36px;
   line-height: 1;
-  padding: 2px 8px;
+  padding: 0;
   cursor: pointer;
   touch-action: manipulation;
 }
