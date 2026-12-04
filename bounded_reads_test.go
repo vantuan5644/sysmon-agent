@@ -74,3 +74,25 @@ func TestBoundedReadsReportNothingBeforeTheFirstAnswer(t *testing.T) {
 		t.Fatalf("panicking read = %t, %v; want it recovered into an error", ok, err)
 	}
 }
+
+// TestBoundedReadsForgetAGoneKey: a drive that has gone is forgotten, so the
+// maps do not grow by one entry per drive ever attached, and a read still
+// running for it when it went is not kept when it finishes.
+func TestBoundedReadsForgetAGoneKey(t *testing.T) {
+	var reads boundedReads[uint64]
+	done := reads.start("gone", func() (uint64, error) { return 1, nil })
+	reads.result("gone", done, time.Now().Add(time.Second))
+	release := make(chan struct{})
+	running := reads.start("stuck", func() (uint64, error) { <-release; return 2, nil })
+
+	reads.forget("gone")
+	reads.forget("stuck")
+	close(release)
+	<-running.done
+
+	reads.mu.Lock()
+	defer reads.mu.Unlock()
+	if len(reads.last) != 0 || len(reads.pending) != 0 {
+		t.Fatalf("after forget: last %v, pending %v; want both empty", reads.last, reads.pending)
+	}
+}

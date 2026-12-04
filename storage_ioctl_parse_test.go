@@ -2,7 +2,9 @@ package main
 
 import (
 	"encoding/binary"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"unicode/utf16"
 )
@@ -160,9 +162,40 @@ func TestParseVolumeDiskExtentsListsEachDiskOnce(t *testing.T) {
 	}
 }
 
-func TestPhysicalDriveNumbersPicksDrivesFromTheDosDeviceList(t *testing.T) {
-	list := utf16.Encode([]rune("C:\x00PhysicalDrive3\x00Volume{x}\x00PhysicalDrive0\x00PhysicalDriveX\x00PhysicalDrive12\x00\x00"))
-	if got := physicalDriveNumbers(list); !slices.Equal(got, []uint32{0, 3, 12}) {
-		t.Fatalf("physicalDriveNumbers = %v, want [0 3 12]", got)
+func TestPhysicalDriveEntriesPicksDrivesFromTheDosDeviceList(t *testing.T) {
+	list := utf16.Encode([]rune("C:\x00PhysicalDrive3\x00Volume{x}\x00PhysicalDrive0\x00PhysicalDriveX\x00PhysicalDrive\x00" +
+		"PhysicalDrive99999999999\x00XPhysicalDrive4\x00PhysicalDrive12\x00PhysicalDrive7"))
+	var numbers []uint32
+	var names []string
+	physicalDriveEntries(list, func(number uint32, name []uint16) {
+		numbers = append(numbers, number)
+		names = append(names, string(utf16.Decode(name)))
+	})
+	if !slices.Equal(numbers, []uint32{3, 0, 12}) {
+		t.Fatalf("numbers = %v, want [3 0 12] in list order (no overflow, no prefix-only or unterminated entry)", numbers)
+	}
+	// Each entry is handed back NUL-terminated, ready to pass to Windows.
+	if !slices.Equal(names, []string{"PhysicalDrive3\x00", "PhysicalDrive0\x00", "PhysicalDrive12\x00"}) {
+		t.Fatalf("names = %q", names)
+	}
+}
+
+// TestPhysicalDriveEntriesAllocatesNothing: the presence check walks the whole
+// DOS device list (38,807 characters on BBLWIN) on every slow-lane pass. The
+// decode it replaced allocated 724 KB per walk.
+func TestPhysicalDriveEntriesAllocatesNothing(t *testing.T) {
+	var text strings.Builder
+	for i := range 2000 {
+		fmt.Fprintf(&text, "Volume{%08d-0000-0000-0000-000000000000}\x00", i)
+	}
+	text.WriteString("PhysicalDrive0\x00PhysicalDrive1\x00\x00")
+	list := utf16.Encode([]rune(text.String()))
+	var count int
+	allocs := testing.AllocsPerRun(20, func() {
+		count = 0
+		physicalDriveEntries(list, func(uint32, []uint16) { count++ })
+	})
+	if count != 2 || allocs != 0 {
+		t.Fatalf("walk found %d drives with %.0f allocations, want 2 and 0", count, allocs)
 	}
 }

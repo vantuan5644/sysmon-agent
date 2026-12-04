@@ -117,7 +117,13 @@ type systemCollector struct {
 	storageRefreshAt time.Time
 	storageDiscover  func() ([]windowsPhysicalDisk, error)
 	storageExclude   storageExclusions
-	// driveTemps caches each drive's last temperature by drive name
+	// storageAttemptDrives is the drive set the last discovery attempt saw
+	// as it started; a pass that sees another starts a discovery early
+	// (cachedWindowsStorageRows). storageListDrives replaces
+	// windowsDrives.present in tests.
+	storageAttemptDrives windowsDriveSet
+	storageListDrives    func() windowsDriveSet
+	// driveTemps caches each drive's last temperature by cacheKey
 	// (guarded by mu); driveTempReads keeps one read per drive outstanding.
 	// readDriveTemp replaces readWindowsDriveTemperature in tests.
 	driveTemps         map[string]cachedDriveTemperature
@@ -448,6 +454,20 @@ type windowsPhysicalDisk struct {
 	// MSFT_PhysicalDisk.BusType uses). It decides whether the drive's
 	// temperature is read at all (driveTemperatureReadable).
 	BusType uint16
+	// Device is the disk device object Name pointed at when the drive was
+	// discovered (windowsDriveLink), empty when unknown.
+	Device string
+}
+
+// cacheKey names the drive in the per-drive caches (sizes, temperatures):
+// its device object, when known. Windows gives a removed drive's number to
+// the next drive that arrives, and keying by the device keeps that drive from
+// inheriting the old drive's readings.
+func (d windowsPhysicalDisk) cacheKey() string {
+	if d.Device != "" {
+		return d.Device
+	}
+	return d.Name
 }
 
 // cachedWindowsStorage builds the per-physical-drive storage set on Windows.

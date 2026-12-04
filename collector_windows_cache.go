@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -29,6 +30,11 @@ const (
 	// reported as unfinished. It covers windowsDeviceReadBudget, the longest a
 	// discovery waits on a slow drive.
 	windowsStorageDiscoveryWait = 6 * time.Second
+	// windowsStorageChangeGap replaces the TTL when the presence check sees
+	// the drive set change: a discovery starts at once, but no sooner than
+	// this after the last one, so a device that keeps dropping off and coming
+	// back costs at most one discovery per gap.
+	windowsStorageChangeGap = 5 * time.Second
 
 	windowsTailscaleTTL       = 15 * time.Second
 	windowsUplinkCacheTTL     = 60 * time.Second
@@ -83,9 +89,18 @@ func (c *systemCollector) cachedWindowsSwap(ctx context.Context) CapacityMetric 
 // network with it: 8 s of every 45 s while BBLWIN's ZEPHYR recorder was
 // plugged in (see collector_windows_storage.go). Only the very first discovery
 // is waited for, briefly, so the first sample and -self-check have rows.
+//
+// Every pass also checks which drives are attached (windowsDriveLister.present,
+// which sends nothing to any drive). A drive that has gone, or whose number now
+// names another drive, leaves the rows on that same pass; any change to the
+// drives or drive letters starts a discovery early. Before this, an ejected
+// drive stayed on the dashboard until the next 5-minute discovery (BBLWIN's
+// external 990 PRO, 2026-12-03), and a drive plugged in took as long to show.
 func (c *systemCollector) cachedWindowsStorageRows(ctx context.Context) ([]windowsPhysicalDisk, error) {
+	drives := c.presentStorageDrives()
 	c.mu.Lock()
-	c.startWindowsStorageRefreshLocked(time.Now())
+	changed := drives.known && c.storageAttemptDrives.known && !drives.same(c.storageAttemptDrives)
+	c.startWindowsStorageRefreshLocked(time.Now(), changed)
 	pending, first := c.storageRefresh, c.storageAttemptAt.IsZero()
 	c.mu.Unlock()
 
@@ -109,20 +124,34 @@ func (c *systemCollector) cachedWindowsStorageRows(ctx context.Context) ([]windo
 	if c.storageRefresh != nil && (c.storageAttemptAt.IsZero() || now.Sub(c.storageRefreshAt) >= windowsStorageDiscoveryWait) {
 		err = fmt.Errorf("storage discovery has not finished after %s", now.Sub(c.storageRefreshAt).Round(100*time.Millisecond))
 	}
-	return windowsStorageRowsOrError(c.storageRows, err, c.storageRowsAt, now)
+	rows, err := windowsStorageRowsOrError(c.storageRows, err, c.storageRowsAt, now)
+	if drives.known {
+		rows = rowsOnAttachedDrives(rows, drives.links)
+	}
+	return rows, err
+}
+
+func (c *systemCollector) presentStorageDrives() windowsDriveSet {
+	if c.storageListDrives != nil {
+		return c.storageListDrives()
+	}
+	return windowsDrives.present()
 }
 
 // startWindowsStorageRefreshLocked starts a background discovery when the
-// cached one is due and none is running. One at a time: a discovery stuck on
-// a hung device blocks only the next refresh, never piles up goroutines. The
-// caller holds c.mu.
-func (c *systemCollector) startWindowsStorageRefreshLocked(now time.Time) {
+// cached one is due, or the drives have changed, and none is running. One at
+// a time: a discovery stuck on a hung device blocks only the next refresh,
+// never piles up goroutines. The caller holds c.mu.
+func (c *systemCollector) startWindowsStorageRefreshLocked(now time.Time, drivesChanged bool) {
 	if c.storageRefresh != nil {
 		return
 	}
 	ttl := windowsStorageCacheTTL
 	if c.storageRowsErr != nil {
 		ttl = windowsStorageRetryAfter
+	}
+	if drivesChanged {
+		ttl = windowsStorageChangeGap
 	}
 	if !c.storageAttemptAt.IsZero() && now.Sub(c.storageAttemptAt) < ttl {
 		return
@@ -139,6 +168,7 @@ func (c *systemCollector) startWindowsStorageRefreshLocked(now time.Time) {
 
 func (c *systemCollector) runWindowsStorageRefresh(discover func() ([]windowsPhysicalDisk, error), done chan struct{}) {
 	var fresh []windowsPhysicalDisk
+	var drives windowsDriveSet
 	var err error
 	func() {
 		// Nothing above this goroutine recovers a panic, and an unrecovered one
@@ -148,17 +178,43 @@ func (c *systemCollector) runWindowsStorageRefresh(discover func() ([]windowsPhy
 				fresh, err = nil, fmt.Errorf("storage discovery panicked: %v", recovered)
 			}
 		}()
+		// Read before the discovery, so a change during it still differs
+		// from the recorded set on the next pass and starts another.
+		drives = c.presentStorageDrives()
 		fresh, err = discover()
 	}()
 	completed := time.Now()
+	var gone []string
 	c.mu.Lock()
 	c.storageRowsErr, c.storageAttemptAt = err, completed
+	c.storageAttemptDrives = drives
 	if err == nil {
+		gone = goneDriveKeys(c.storageRows, fresh)
+		for _, key := range gone {
+			delete(c.driveTemps, key)
+		}
 		c.storageRows, c.storageRowsAt = fresh, completed
 	}
 	c.storageRefresh = nil
 	c.mu.Unlock()
+	for _, key := range gone {
+		c.driveTempReads.forget(key)
+		windowsDriveSizeReads.forget(key)
+	}
 	close(done)
+}
+
+// goneDriveKeys lists the cache keys of the drives in before that are not in
+// after: drives removed, or replaced under the same number.
+func goneDriveKeys(before, after []windowsPhysicalDisk) []string {
+	var gone []string
+	for _, row := range before {
+		key := row.cacheKey()
+		if !slices.ContainsFunc(after, func(fresh windowsPhysicalDisk) bool { return fresh.cacheKey() == key }) {
+			gone = append(gone, key)
+		}
+	}
+	return gone
 }
 
 // windowsStorageRowsOrError picks between the last good discovery and the error
