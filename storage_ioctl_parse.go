@@ -5,9 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
-	"unicode/utf16"
 )
 
 // Byte-level parsing for the Windows storage discovery in
@@ -137,21 +135,51 @@ func parseVolumeDiskExtents(buf []byte) ([]uint32, error) {
 	return disks, nil
 }
 
-// physicalDriveNumbers picks the PhysicalDriveN entries out of the
-// NUL-separated device-name list QueryDosDeviceW(NULL) returns, sorted.
-func physicalDriveNumbers(list []uint16) []uint32 {
-	var numbers []uint32
-	for _, name := range strings.Split(string(utf16.Decode(list)), "\x00") {
-		digits, ok := strings.CutPrefix(name, "PhysicalDrive")
-		if !ok {
-			continue
+// physicalDriveEntries calls visit for each PhysicalDriveN entry of the
+// NUL-separated device-name list QueryDosDeviceW(NULL) returns, in list
+// order, with its number and the entry
+// itself up to and including its NUL, so it can be handed back to Windows as
+// a name. An entry with no NUL after it is skipped. It allocates nothing: the
+// storage presence check (windowsDriveLister) walks this list on every
+// slow-lane pass, and the list held 38,807 characters on BBLWIN, which the
+// decode to Go strings it replaced turned into 724 KB of garbage and 190 µs
+// per walk (measured 2026-12-03).
+func physicalDriveEntries(list []uint16, visit func(number uint32, name []uint16)) {
+	for start := 0; start < len(list); {
+		end := start
+		for end < len(list) && list[end] != 0 {
+			end++
 		}
-		number, err := strconv.ParseUint(digits, 10, 32)
-		if err != nil {
-			continue
+		if end == len(list) {
+			return
 		}
-		numbers = append(numbers, uint32(number))
+		if number, ok := physicalDriveNumber(list[start:end]); ok {
+			visit(number, list[start:end+1])
+		}
+		start = end + 1
 	}
-	slices.Sort(numbers)
-	return numbers
+}
+
+// physicalDriveNumber reads N from a "PhysicalDriveN" name.
+func physicalDriveNumber(name []uint16) (uint32, bool) {
+	const prefix = "PhysicalDrive"
+	if len(name) <= len(prefix) || len(name) > len(prefix)+10 {
+		return 0, false
+	}
+	for i := 0; i < len(prefix); i++ {
+		if name[i] != uint16(prefix[i]) {
+			return 0, false
+		}
+	}
+	var number uint64
+	for _, digit := range name[len(prefix):] {
+		if digit < '0' || digit > '9' {
+			return 0, false
+		}
+		number = number*10 + uint64(digit-'0')
+	}
+	if number > 1<<32-1 {
+		return 0, false
+	}
+	return uint32(number), true
 }

@@ -138,27 +138,57 @@ func growDeviceCallbackStack(depth int) uint64 {
 	return result + buffer[0]
 }
 
+// TestDeviceCOMCallKeepsOutputAliveAcrossNativeCallback calls a fake COM
+// method that grows the Go stack before writing its output. The fake is built
+// the way a real COM object is: object and method table in memory Windows
+// allocated, the output written by native code (RtlMoveMemory). Until
+// 2026-12-03 it was built from Go arrays and wrote from Go, so it read and
+// wrote Go memory through plain addresses, and `go test -race`, which turns
+// on Go's pointer checks, stopped the whole suite in deviceCOMCall with
+// "checkptr: pointer arithmetic result points to invalid allocation". Real COM
+// objects never live in Go memory, so the agent's own calls were never
+// affected.
 func TestDeviceCOMCallKeepsOutputAliveAcrossNativeCallback(t *testing.T) {
 	callback := syscall.NewCallback(func(object, output uintptr) uintptr {
 		growDeviceCallbackStack(64)
-		*(*uint64)(unsafe.Pointer(output)) = 0x12345678
+		nativeStore(output, uint64(0x12345678))
 		return 0
 	})
-	table := [1]uintptr{callback}
-	object := [1]uintptr{uintptr(unsafe.Pointer(&table[0]))}
-	var pinned runtime.Pinner
-	pinned.Pin(&table)
-	pinned.Pin(&object)
-	defer pinned.Unpin()
+	table := nativeAlloc(t, unsafe.Sizeof(uintptr(0)))
+	nativeStore(table, callback)
+	object := nativeAlloc(t, unsafe.Sizeof(uintptr(0)))
+	nativeStore(object, table)
 	for i := 0; i < 100; i++ {
 		var value uint64
-		deviceCOMCall(uintptr(unsafe.Pointer(&object[0])), 0, uintptr(unsafe.Pointer(&value)))
+		deviceCOMCall(object, 0, uintptr(unsafe.Pointer(&value)))
 		if value != 0x12345678 {
 			t.Fatalf("native output lost after stack growth: %#x", value)
 		}
 	}
-	runtime.KeepAlive(&object)
-	runtime.KeepAlive(&table)
+}
+
+var (
+	testLocalAlloc    = kernel32.NewProc("LocalAlloc")
+	testRtlMoveMemory = kernel32.NewProc("RtlMoveMemory")
+)
+
+// nativeAlloc allocates zeroed memory from Windows, outside the Go heap,
+// freed when the test ends.
+func nativeAlloc(t *testing.T, size uintptr) uintptr {
+	t.Helper()
+	const lptr = 0x0040 // LMEM_FIXED | LMEM_ZEROINIT
+	address, _, err := testLocalAlloc.Call(lptr, size)
+	if address == 0 {
+		t.Fatalf("LocalAlloc: %v", err)
+	}
+	t.Cleanup(func() { procLocalFree.Call(address) })
+	return address
+}
+
+// nativeStore writes value at address from native code, as a COM method
+// writes through an output pointer.
+func nativeStore[T uint64 | uintptr](address uintptr, value T) {
+	testRtlMoveMemory.Call(address, uintptr(unsafe.Pointer(&value)), unsafe.Sizeof(value))
 }
 
 func TestWindowsMicActivityPrivacyFallback(t *testing.T) {

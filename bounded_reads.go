@@ -47,14 +47,26 @@ func (b *boundedReads[T]) start(key string, read func() (T, error)) *boundedRead
 				r.err = fmt.Errorf("read panicked: %v", recovered)
 			}
 			b.mu.Lock()
-			delete(b.pending, key)
-			b.last[key] = r
+			if b.pending[key] == r {
+				delete(b.pending, key)
+				b.last[key] = r
+			}
 			b.mu.Unlock()
 			close(r.done)
 		}()
 		r.value, r.err = read()
 	}()
 	return r
+}
+
+// forget drops everything kept for a key that will not be read again (a
+// drive that has gone), so the maps do not grow with every drive ever
+// attached. A read still running for it finishes without being kept.
+func (b *boundedReads[T]) forget(key string) {
+	b.mu.Lock()
+	delete(b.pending, key)
+	delete(b.last, key)
+	b.mu.Unlock()
 }
 
 // result waits for r until deadline. If r is still running it falls back to

@@ -3,10 +3,12 @@
 package main
 
 import (
+	"cmp"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -71,7 +73,7 @@ type windowsVolumeSpace struct {
 // size, bus type, and the drive-lettered volumes on it, leaving out the drives
 // exclude names.
 func discoverWindowsPhysicalDisks(exclude storageExclusions) ([]windowsPhysicalDisk, error) {
-	numbers, err := windowsPhysicalDriveNumbers()
+	links, err := windowsDrives.list()
 	if err != nil {
 		return nil, err
 	}
@@ -80,27 +82,28 @@ func discoverWindowsPhysicalDisks(exclude storageExclusions) ([]windowsPhysicalD
 	// anything is sent to it, and nothing ever is.
 	var drives []windowsPhysicalDisk
 	var driveNumbers []uint32
-	for _, number := range numbers {
-		row, err := readWindowsDiskIdentity(number)
+	for _, link := range links {
+		row, err := readWindowsDiskIdentity(link.Number)
 		if err != nil || exclude.excludes(row.Model) {
 			continue
 		}
+		row.Device = link.Device
 		drives = append(drives, row)
-		driveNumbers = append(driveNumbers, number)
+		driveNumbers = append(driveNumbers, link.Number)
 	}
 	deadline := time.Now().Add(windowsDeviceReadBudget)
 	// Every size read is in flight before the first wait, so one slow drive
 	// costs the budget once rather than once per drive behind it.
 	sizes := make([]*boundedRead[uint64], len(drives))
 	for i, number := range driveNumbers {
-		sizes[i] = windowsDriveSizeReads.start(drives[i].Name, func() (uint64, error) {
+		sizes[i] = windowsDriveSizeReads.start(drives[i].cacheKey(), func() (uint64, error) {
 			return readWindowsDriveSize(number)
 		})
 	}
 	rows := make([]windowsPhysicalDisk, 0, len(drives))
 	byNumber := make(map[uint32]int, len(drives))
 	for i, row := range drives {
-		size, known, err := windowsDriveSizeReads.result(row.Name, sizes[i], deadline)
+		size, known, err := windowsDriveSizeReads.result(row.cacheKey(), sizes[i], deadline)
 		if known && err != nil {
 			// No media (an empty card-reader slot). Not storage to report.
 			continue
@@ -119,22 +122,113 @@ func physicalDriveName(number uint32) string {
 	return fmt.Sprintf("PhysicalDrive%d", number)
 }
 
-// windowsPhysicalDriveNumbers lists the \\.\PhysicalDriveN devices from the
-// DOS device namespace. Drive numbers can have gaps after a removal, so this
-// reads the names that exist instead of counting up from 0. The list held 44K
-// characters on BBLWIN, hence the growing buffer.
-func windowsPhysicalDriveNumbers() ([]uint32, error) {
-	for size := 1 << 16; size <= 1<<22; size <<= 1 {
-		buf := make([]uint16, size)
-		n, _, err := procQueryDosDeviceW.Call(0, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+// windowsDriveLink is one \\.\PhysicalDriveN name and the disk device object
+// it points at, \Device\HarddiskN\DRm. disk.sys takes m from one counter
+// that every disk device it creates in a boot moves on, so a drive that comes
+// back, or another drive given the same N, has a Device not seen before. That
+// is how the presence check tells a replaced drive from the one it replaced.
+type windowsDriveLink struct {
+	Number uint32
+	Device string
+}
+
+// windowsDriveSet is what the presence check compares from pass to pass: the
+// attached drives and the drive letters in use. The letters are in it because
+// a new drive's volume is mounted, and lettered, a moment after the drive
+// itself appears, and a discovery run in between lists the drive without it.
+// known is false when the drives could not be listed.
+type windowsDriveSet struct {
+	known   bool
+	links   []windowsDriveLink
+	letters uintptr
+}
+
+func (s windowsDriveSet) same(other windowsDriveSet) bool {
+	return s.letters == other.letters && slices.Equal(s.links, other.links)
+}
+
+// windowsDrives lists the physical drives for discovery and for the presence
+// check, which runs it on every slow-lane pass.
+var windowsDrives windowsDriveLister
+
+// windowsDriveLister lists the \\.\PhysicalDriveN devices from the DOS device
+// namespace, each with the device object it names. Drive numbers can have
+// gaps after a removal, so it reads the names that exist instead of counting
+// up from 0. The name list held 38-44K characters on BBLWIN, so the buffer
+// starts at 64K and grows, and is kept between calls (128 KB): a fresh one on
+// every pass would be 128 KB of garbage each time. It sends nothing to any
+// drive, only reads object-manager names. Safe for concurrent use.
+type windowsDriveLister struct {
+	mu     sync.Mutex
+	names  []uint16
+	target [256]uint16
+}
+
+func (l *windowsDriveLister) list() ([]windowsDriveLink, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.names == nil {
+		l.names = make([]uint16, 1<<16)
+	}
+	var n uintptr
+	for {
+		var err error
+		n, _, err = procQueryDosDeviceW.Call(0, uintptr(unsafe.Pointer(&l.names[0])), uintptr(len(l.names)))
 		if n != 0 {
-			return physicalDriveNumbers(buf[:n]), nil
+			break
 		}
 		if !errors.Is(err, syscall.ERROR_INSUFFICIENT_BUFFER) {
 			return nil, fmt.Errorf("QueryDosDeviceW failed: %v", err)
 		}
+		if len(l.names) >= 1<<22 {
+			return nil, errors.New("QueryDosDeviceW: device list larger than 4M characters")
+		}
+		l.names = make([]uint16, 2*len(l.names))
 	}
-	return nil, errors.New("QueryDosDeviceW: device list larger than 4M characters")
+	links := make([]windowsDriveLink, 0, 8)
+	physicalDriveEntries(l.names[:n], func(number uint32, name []uint16) {
+		got, _, _ := procQueryDosDeviceW.Call(uintptr(unsafe.Pointer(&name[0])), uintptr(unsafe.Pointer(&l.target[0])), uintptr(len(l.target)))
+		if got == 0 {
+			// The drive went between the two calls.
+			return
+		}
+		links = append(links, windowsDriveLink{Number: number, Device: syscall.UTF16ToString(l.target[:got])})
+	})
+	slices.SortFunc(links, func(a, b windowsDriveLink) int { return cmp.Compare(a.Number, b.Number) })
+	return links, nil
+}
+
+// present is the presence check's view: the drives and the drive letters,
+// read without sending anything to a drive. BenchmarkWindowsDrivePresence on
+// BBLWIN (2026-12-03, 4 drives): 45 µs, 360 B and 8 allocations a call, most
+// of it the name list; about 0.003% of one core at the 1.5 s slow lane.
+func (l *windowsDriveLister) present() windowsDriveSet {
+	links, err := l.list()
+	if err != nil {
+		return windowsDriveSet{}
+	}
+	letters, _, _ := procGetLogicalDrives.Call()
+	return windowsDriveSet{known: true, links: links, letters: letters}
+}
+
+// rowsOnAttachedDrives leaves out the rows whose drive has gone since the
+// discovery that listed them, or whose PhysicalDriveN now names another
+// device. rows is the cache's own slice, so it is copied only when a row is
+// left out. A row whose device is unknown is kept.
+func rowsOnAttachedDrives(rows []windowsPhysicalDisk, links []windowsDriveLink) []windowsPhysicalDisk {
+	attached := func(row windowsPhysicalDisk) bool {
+		return row.Device == "" || slices.ContainsFunc(links, func(link windowsDriveLink) bool { return link.Device == row.Device })
+	}
+	if !slices.ContainsFunc(rows, func(row windowsPhysicalDisk) bool { return !attached(row) }) {
+		return rows
+	}
+	kept := make([]windowsPhysicalDisk, 0, len(rows))
+	for _, row := range rows {
+		if attached(row) {
+			kept = append(kept, row)
+		}
+	}
+	return kept
 }
 
 // readWindowsDiskIdentity reads the drive's name, model and bus type, all from
@@ -282,8 +376,9 @@ func (c *systemCollector) windowsDriveTemperature(row windowsPhysicalDisk) Numbe
 		return unavailableNumber("C", storageTemperatureUnavailableReason(row.BusType))
 	}
 	now := time.Now()
+	key := row.cacheKey()
 	c.mu.Lock()
-	cached, ok := c.driveTemps[row.Name]
+	cached, ok := c.driveTemps[key]
 	read := c.readDriveTemp
 	c.mu.Unlock()
 	if ok && now.Sub(cached.at) < windowsDriveTemperatureTTL {
@@ -292,8 +387,8 @@ func (c *systemCollector) windowsDriveTemperature(row windowsPhysicalDisk) Numbe
 	if read == nil {
 		read = readWindowsDriveTemperature
 	}
-	pending := c.driveTempReads.start(row.Name, func() (float64, error) { return read(row.Name) })
-	celsius, known, err := c.driveTempReads.result(row.Name, pending, now.Add(windowsDriveTemperatureWait))
+	pending := c.driveTempReads.start(key, func() (float64, error) { return read(row.Name) })
+	celsius, known, err := c.driveTempReads.result(key, pending, now.Add(windowsDriveTemperatureWait))
 	if !known {
 		return unavailableNumber("C", "drive temperature not read yet")
 	}
@@ -309,7 +404,7 @@ func (c *systemCollector) windowsDriveTemperature(row windowsPhysicalDisk) Numbe
 	if c.driveTemps == nil {
 		c.driveTemps = map[string]cachedDriveTemperature{}
 	}
-	c.driveTemps[row.Name] = cachedDriveTemperature{value: value, at: now}
+	c.driveTemps[key] = cachedDriveTemperature{value: value, at: now}
 	c.mu.Unlock()
 	return value
 }

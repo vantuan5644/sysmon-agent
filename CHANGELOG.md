@@ -4,6 +4,16 @@ Versions are plain numbers. What each one changes is written here, not in its na
 The full notes of a published release are on its
 [GitHub release page](https://github.com/vantuan5644/sysmon-agent/releases).
 
+## 0.2.16 (2026-12-04)
+
+- **Drives leave and join the storage panel within seconds on Windows.** An
+  ejected or unplugged drive stayed listed for up to 5 minutes, until the next
+  drive scan, and a newly plugged one took as long to appear. Every update now
+  checks which drives are attached, without sending anything to them (about
+  45 microseconds): a removed drive leaves on that update, and a new drive or
+  drive letter starts a scan straight away. A drive given the number of one
+  that left no longer shows the old drive's model, size or temperature.
+
 ## 0.2.15 (2026-11-30)
 
 - **Update any host from the dashboard that is viewing it.** With another
